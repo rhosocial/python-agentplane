@@ -85,7 +85,8 @@ src/rhosocial/agentplane/
 
 身份线先行（vistart 拍板，email-tracker 暂缓）：
 
-- [ ] **K0**：Keycloak 基线（compose + realm 骨架，claims 契约落地）
+- [x] **K0**：Keycloak 基线（compose + realm 骨架，claims 契约落地；2026-11-06
+      实测通过，验收记录见 `deploy/keycloak/README.md`）
 - [ ] **A0/A1**：agentplane v0 内核 —— 收割依据改为 tracker 已验证截面 +
       API 冻结面纪律（原 email-tracker 触发条款废止）
 - [ ] **U1/U2**：python-user 应用形态（REST+CLI → Web）—— 应用侧方案与
