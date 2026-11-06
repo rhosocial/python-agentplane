@@ -32,8 +32,10 @@ Agent Data Plane（家族：外部域权威数据的跟踪/缓存/有界检索/�
 3. **四端一体**：MCP / REST / Web / CLI 四个 Shell 同构装配；认证授权是**框架核**
    的横切能力（JWT/JWKS、scope），四端共享同一身份语义——这是从
    `python-mcpserver` 吸收后的最大架构收益。
-4. **authserver 不可替代**：发行者唯一；agentplane 属资源服务器框架，本地验证、
-   请求路径不回源、`aud` claim 接轴。
+4. **Keycloak 是不可替代的发行者**：唯一 OAuth 2.1 / OIDC 授权服务器（本地 Docker
+   部署，取代已封存的 python-authserver 自研计划，决议见 plan
+   `idp-adoption-keycloak.md`）；agentplane 属资源服务器框架，本地验证(JWKS)、
+   请求路径不回源发行者、`aud` 逐字相等的接轴纪律不变。
 5. **结构性约束先行于功能**：MCP 通道 schema 无凭据/敏感级数据字段；委托确认链接
    （Delegated Action Link：短 TTL + jti 单次兑换 + purpose 绑定 + 兑换后校验
    TOTP/WebAuthn）是框架特性，不是应用私货。
@@ -47,6 +49,14 @@ Agent Data Plane（家族：外部域权威数据的跟踪/缓存/有界检索/�
 看板见 `python-email-tracker/.claude/plan/2026-11-06/mcpserver-absorption.md`：
 三段式（不变期 → 抽取期 → 替换期），tracker / schedule / contact 逐仓迁移，
 mcpserver 冻结最后 1.0 版本、只收 bugfix、置顶弃用指引。
+
+## 发行者（Keycloak）
+
+平台唯一授权服务器为 **Keycloak**（本地 Docker 部署；自研 python-authserver
+已封存）。claims 契约（realm/aud/scope 命名/算法钉定/2FA 默认）见 plan
+`idp-adoption-keycloak.md` §3 —— 它先于框架代码存在，是 `security/` 的输入。
+`FixedTokenIdentity`（v0）与将来 `KeycloakIdentity` 同实现一个
+`IdentityProvider` 接口，切换不触碰四端。
 
 ## 代码规范
 

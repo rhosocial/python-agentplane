@@ -29,8 +29,9 @@ test. See `AGENTS.md` and the local working plans.
 
 `python-agentplane` will also absorb `python-mcpserver` (JWT/JWKS verification,
 scope enforcement promoted to shared framework-core concerns for all four
-ends) after its last 1.0-line release; the org's central OAuth 2.1 issuer
-(`python-authserver`) is out of scope and stays the only token authority.
+ends) after its last 1.0-line release. The platform's OAuth 2.1 issuer is
+**Keycloak** (local Docker deployment) — the self-hosted `python-authserver`
+project was sealed on 2026-11-06 in favor of it.
 
 ## License
 
