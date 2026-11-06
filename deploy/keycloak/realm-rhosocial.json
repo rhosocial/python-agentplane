@@ -1,0 +1,139 @@
+{
+  "realm": "rhosocial",
+  "enabled": true,
+  "sslRequired": "external",
+  "registrationAllowed": false,
+  "loginWithEmailAllowed": true,
+
+  "defaultSigningAlgorithm": "RS256",
+
+  "accessTokenLifespan": 300,
+  "revokeRefreshToken": true,
+  "refreshTokenMaxReuse": 0,
+
+  "bruteForceProtected": true,
+  "permanentLockout": false,
+  "maxFailureWaitSeconds": 900,
+  "minimumQuickLoginWaitSeconds": 60,
+  "waitIncrementSeconds": 60,
+  "maxDeltaTimeSeconds": 43200,
+  "failureFactor": 5,
+  "passwordPolicy": "length(12) and notUsername",
+
+  "otpPolicyType": "totp",
+  "otpPolicyAlgorithm": "HmacSHA1",
+  "otpPolicyDigits": 6,
+  "otpPolicyPeriod": 30,
+  "otpSupportedApplications": ["FreeOTP", "Google Authenticator"],
+
+  "requiredActions": [
+    {
+      "alias": "Configure OTP",
+      "name": "Configure OTP",
+      "providerId": "CONFIGURE_TOTP",
+      "enabled": true,
+      "defaultAction": true,
+      "priority": 10,
+      "config": {}
+    },
+    {
+      "alias": "webauthn-register",
+      "name": "Webauthn Register",
+      "providerId": "webauthn-register",
+      "enabled": true,
+      "defaultAction": false,
+      "priority": 20,
+      "config": {}
+    }
+  ],
+
+  "roles": {
+    "realm": [
+      { "name": "service-admin", "description": "Full local (non-Keycloak) admin of family services; not a Keycloak admin role" }
+    ]
+  },
+
+  "clientScopes": [
+    {
+      "name": "user.users:read",
+      "description": "user service: read users/tenants/roles (agentplane @requires_scope)",
+      "protocol": "openid-connect",
+      "attributes": {
+        "include.in.token.scope": "true",
+        "display.on.consent.screen": "false"
+      },
+      "protocolMappers": []
+    },
+    {
+      "name": "user.users:manage",
+      "description": "user service: write users/tenants/roles (identity management plane)",
+      "protocol": "openid-connect",
+      "attributes": {
+        "include.in.token.scope": "true",
+        "display.on.consent.screen": "false"
+      },
+      "protocolMappers": []
+    },
+    {
+      "name": "user.audit:read",
+      "description": "user service: read the audit trail (read-only, delegated pages)",
+      "protocol": "openid-connect",
+      "attributes": {
+        "include.in.token.scope": "true",
+        "display.on.consent.screen": "false"
+      },
+      "protocolMappers": []
+    }
+  ],
+  "defaultDefaultClientScopes": ["profile", "email", "roles", "web-origins"],
+  "defaultOptionalClientScopes": ["user.users:read", "user.users:manage", "user.audit:read"],
+
+  "clients": [
+    {
+      "clientId": "user_app",
+      "name": "user_app (python-user agentplane application)",
+      "enabled": true,
+      "protocol": "openid-connect",
+      "publicClient": true,
+      "standardFlowEnabled": true,
+      "implicitFlowEnabled": false,
+      "directAccessGrantsEnabled": false,
+      "serviceAccountsEnabled": false,
+      "rootUrl": "http://localhost:8000",
+      "redirectUris": ["http://localhost:8000/*"],
+      "webOrigins": ["http://localhost:8000"],
+      "attributes": {
+        "post.logout.redirect.uris": "http://localhost:8000/*"
+      },
+      "defaultClientScopes": ["profile", "email", "roles", "web-origins"],
+      "optionalClientScopes": ["user.users:read", "user.users:manage", "user.audit:read"],
+      "protocolMappers": [
+        {
+          "name": "aud - user service resource",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-audience-mapping",
+          "consentRequired": false,
+          "config": {
+            "included.client.audience": "user",
+            "id.token.claim": "false",
+            "access.token.claim": "true"
+          }
+        }
+      ]
+    },
+    {
+      "clientId": "rhosocial.email_tracker",
+      "name": "email-tracker audience placeholder (email-tracker halted)",
+      "enabled": true,
+      "bearerOnly": true,
+      "protocol": "openid-connect"
+    },
+    {
+      "clientId": "rhosocial.github_actions_tracker",
+      "name": "github-actions-tracker audience placeholder (migrates in S4)",
+      "enabled": true,
+      "bearerOnly": true,
+      "protocol": "openid-connect"
+    }
+  ]
+}

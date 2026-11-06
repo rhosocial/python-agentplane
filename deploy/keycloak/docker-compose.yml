@@ -1,0 +1,55 @@
+# deploy/keycloak/docker-compose.yml
+# K0 baseline: Keycloak 26.x (pinned), PostgreSQL backend, realm import at boot.
+# Design: config-as-code -- everything lives in this directory and replaying
+# `docker compose up -d` produces the contract realm from realm-rhosocial.json.
+# Local and plaintext by design: the stack is bound to loopback only.
+# Production deployments replace this stack; never expose 8080/9000 directly.
+
+services:
+  keycloak:
+    image: quay.io/keycloak/keycloak:26.8.2
+    container_name: rhosocial-keycloak
+    command: start --import-realm
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      # Bootstrap admin (applies on first startup only, then lives in the DB)
+      KC_BOOTSTRAP_ADMIN_USERNAME: ${KC_BOOTSTRAP_ADMIN_USERNAME:?set in .env}
+      KC_BOOTSTRAP_ADMIN_PASSWORD: ${KC_BOOTSTRAP_ADMIN_PASSWORD:?set in .env}
+      # PostgreSQL backend ("postgres" provider, never embedded H2)
+      KC_DB: postgres
+      KC_DB_URL: jdbc:postgresql://postgres:5432/keycloak
+      KC_DB_USERNAME: keycloak
+      KC_DB_PASSWORD: ${KC_DB_PASSWORD:?set in .env}
+      # Local plaintext endpoints (see README: production pins hostname + TLS)
+      KC_HTTP_ENABLED: "true"
+      KC_HOSTNAME_STRICT: "false"
+      KC_HOSTNAME_STRICT_HTTPS: "false"
+      # Health probes: localhost:9000/health, /health/ready, /health/live
+      KC_HEALTH_ENABLED: "true"
+      KC_METRICS_ENABLED: "true"
+    volumes:
+      - ./realm-rhosocial.json:/opt/keycloak/data/import/realm-rhosocial.json:ro
+    ports:
+      - "127.0.0.1:8080:8080"
+      - "127.0.0.1:9000:9000"
+
+  postgres:
+    image: postgres:17
+    container_name: rhosocial-keycloak-db
+    environment:
+      POSTGRES_DB: keycloak
+      POSTGRES_USER: keycloak
+      POSTGRES_PASSWORD: ${KC_DB_PASSWORD:?set in .env}
+    volumes:
+      - keycloak_db:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U keycloak -d keycloak"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+      start_period: 10s
+
+volumes:
+  keycloak_db:
