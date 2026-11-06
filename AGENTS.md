@@ -86,8 +86,10 @@ src/rhosocial/agentplane/
 - [ ] **K0**：Keycloak 基线（compose + realm 骨架，claims 契约落地）
 - [ ] **A0/A1**：agentplane v0 内核 —— 收割依据改为 tracker 已验证截面 +
       API 冻结面纪律（原 email-tracker 触发条款废止）
-- [ ] **U1/U2**：python-user 应用形态（REST+CLI → Web）—— 方案见
-      `identity-line-implementation-plan.md`
+- [ ] **U1/U2**：python-user 应用形态（REST+CLI → Web）—— 应用侧方案与
+      细节存 python-user 仓 `.claude/plan/2026-11-06/`
+      （python-user-boundary.md / app-implementation-plan.md）；
+      框架侧义务见 `identity-line-implementation-plan.md`
 - [ ] **A2**：shell/mcp + KeycloakIdentity + provisioning（含吸收
       python-mcpserver 最后 1.0 源码）
 - [ ]（不阻塞身份线）github-actions-tracker 迁移到框架 = 框架验收；迁移后
