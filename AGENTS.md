@@ -79,9 +79,17 @@ src/rhosocial/agentplane/
 └── guard/           # 架构守护测试基元（conftest 可引入）
 ```
 
-## 状态与触发条件
+## 状态与触发条件（2026-11-06 修订）
 
-- [ ] **抽取触发**：email-tracker P0/P1 完成、镜像偏离清单收敛（预计其 P2）
-- [ ] 抽取时吸收 python-mcpserver 最后 1.0 版本源码
-- [ ] 抽取后 github-actions-tracker 迁移到框架 = 框架验收测试
-- [ ] 观察期后宣布 mcpserver 弃用归档
+身份线先行（vistart 拍板，email-tracker 暂缓）：
+
+- [ ] **K0**：Keycloak 基线（compose + realm 骨架，claims 契约落地）
+- [ ] **A0/A1**：agentplane v0 内核 —— 收割依据改为 tracker 已验证截面 +
+      API 冻结面纪律（原 email-tracker 触发条款废止）
+- [ ] **U1/U2**：python-user 应用形态（REST+CLI → Web）—— 方案见
+      `identity-line-implementation-plan.md`
+- [ ] **A2**：shell/mcp + KeycloakIdentity + provisioning（含吸收
+      python-mcpserver 最后 1.0 源码）
+- [ ]（不阻塞身份线）github-actions-tracker 迁移到框架 = 框架验收；迁移后
+      观察期宣布 mcpserver 弃用归档
+- [ ] email-tracker 恢复时：偏离点继续入 deviation-log，作为 v0.x 增量收割
