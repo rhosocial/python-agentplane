@@ -19,13 +19,48 @@ Agent Data Plane (the family of services)    ← e.g. python-github-actions-trac
 
 ## Status
 
-**Planning only — no code yet.** The framework API is deliberately being
-*harvested* from a second real instance instead of designed in the abstract:
-`python-github-actions-tracker` is the first instance; `python-email-tracker`
-mirrors its layering as the second. Extraction starts once the second
-instance's surface converges (planned at its P2), after which
-`python-github-actions-tracker` migrates onto the framework as the acceptance
-test. See `AGENTS.md` and the local working plans.
+**Planning only — framework code has not started.** The only landed artifact is
+the K0 baseline: `deploy/keycloak/` (local Keycloak Docker deployment, config as
+code). The framework API is *harvested* from real instances rather than designed
+in the abstract. The harvest basis was revised on 2026-11-06: it is now the
+**verified surface of `python-github-actions-tracker` plus API-freeze discipline**,
+not the previously planned "wait for email-tracker P2" trigger. `python-email-tracker`
+is paused and will contribute only v0.x increments if it resumes.
+
+Work order (identity line first, per vistart's 2026-11-06 decision):
+
+- [x] **K0** — Keycloak baseline (compose + realm skeleton; verified 2026-11-06,
+      see `deploy/keycloak/README.md`)
+- [ ] **A0/A1** — agentplane v0 core (Container, Service / Controller / View
+      skeleton, named backends, guard primitives)
+- [ ] **U1/U2** — python-user application shape (REST+CLI → Web; app-side plans
+      live in the python-user repo)
+- [ ] **A2** — shell/mcp + KeycloakIdentity + provisioning (incl. absorbing the
+      last python-mcpserver 1.0 source)
+- [ ] tracker migration onto the framework = acceptance test; mcpserver
+      deprecated after an observation period
+
+See `AGENTS.md` and the local working plans.
+
+**Scope boundary:** this framework delivers the Service / Controller / View / App
+skeleton of the pattern, the four Shell contracts, the security core, module
+protocols and guard tests. The pattern-level **M layer** is provided by
+`python-activerecord`; each Service may also own a *private* M (its own tables,
+Redis keys, object storage) that the Controller never sees or interacts with.
+Whether those backends share the pattern-level database or use separate pools is
+an App configuration decision; the framework supplies named backends and
+injection, not a fixed topology. A **Controller hosts Actions and Features**:
+Actions are the use-case units (`(ctx: ActionContext) -> V`), while Features are
+cross-cutting feature classes instantiated with a config class
+(`AccessFeature(AccessConfig(...))`) and shared by all Actions. Cross-cutting
+concerns such as access control and logging are Features, not HTTP middleware —
+the same path handles user Bearer tokens and webhook HMAC. HTTP servers / routing
+are left to FastAPI, Flask, etc.
+(with uvicorn or gunicorn); request validation is optional via the protocol-neutral
+`Input` contract, with a `[pydantic]` extra as the default implementation. Application
+topology — one app or many —
+is the developer's choice; the framework only supplies registration primitives.
+See "框架边界" in `AGENTS.md` for the full do / don't rationale.
 
 `python-agentplane` will also absorb `python-mcpserver` (JWT/JWKS verification,
 scope enforcement promoted to shared framework-core concerns for all four

@@ -23,14 +23,215 @@ Agent Data Plane（家族：外部域权威数据的跟踪/缓存/有界检索/�
 
 家族成员例子：`python-github-actions-tracker`、`python-email-tracker`。
 
+## 框架边界（2026-11-21 拍板）
+
+本仓只交付 **Service-MVC-App 的 Service / Controller / View / App 骨架 + 四端
+Shell 契约 + 安全核 + 模块协议 + 守护测试**。模式中的 M 的实现、HTTP 服务器与
+应用拓扑都不在本仓实现——这是"框架不为先"的直接推论。职责划分如下：
+
+| 关注点 | 归属 | 为什么做 / 不做 |
+|---|---|---|
+| 模式层 M（与 C/V/S/App 并列的那一层） | 交给 python-activerecord 系列 | 已有成熟实现；本仓只从 tracker 收割一份薄端口供 C 调用，不重复造 ORM |
+| Service 私有 M（能力自带的表 / Redis 键 / 对象存储 / 文件） | 封装在 Service 内部，C 不可见 | 能力自治；C 不需要知道它用了哪些 M、如何交互 |
+| ASGI/WSGI 服务器、事件循环、进程管理 | 交给 FastAPI/Flask + uvicorn/gunicorn | 部署关注点，与业务契约无关 |
+| 路由 / DI / OpenAPI / 模板 | 交给各 Web 框架 | 端内机制；强行统一会变成同时兼容 ASGI/WSGI 的伪抽象 |
+| 请求参数校验 | 可选：`Input` 契约 + `[pydantic]` extra | 是否校验、怎么校验由应用决定；core 零第三方依赖，Pydantic 的 JSON Schema 顺带供 MCP / CLI 生成 |
+| 身份与 scope 语义（JWT/JWKS、scope、委托确认链接） | 框架核，协议无关 | 四端共用一套身份语义；若写成 FastAPI dependency，MCP/CLI/Flask 端就得各写一遍 |
+| 第三方回调的第二凭证方案（webhook HMAC 等） | 框架核，从 tracker 收割 | 回调没有用户 JWT，但须与 Bearer 共享同一身份/scope 语义 |
+| 用例编排（Controller） | 框架骨架 | FastAPI 的编排绑在 HTTP 上；抬出来才能被四端复用。C 只碰模式层 M，不管 Service 私有 M |
+| 有界结果信封（View） | 框架骨架（`views.py`） | "有界检索"是 family 内核；只有 V 统一，四端渲染才一致 |
+| 装配 / 生命周期（Container） | 框架骨架 + 各端注册原语 | 借宿主的 lifespan / app factory，不替换它们 |
+| MCP / CLI Shell | 框架（A2 吸收 mcpserver） | Web 框架不覆盖；四端一体要求它们同构 |
+| 守护测试、探针规范 | 框架 | 模式硬规则须随框架分发，否则各应用自行解释 |
+
+### 两种 M 的归属（关键）
+
+```
+App
+├── C  ──直接读写──> 模式层 M   （app 领域模型，activerecord 提供；C 是唯一写入方）
+│   └──调用──> Service        ← 黑盒：C 不看也不关心它内部用了什么 M、怎么交互
+│                 └── 私有 M   （自有表 / Redis / 对象存储；Service 管数据与事务，连接池归 Container）
+├── V
+└── Adapter / Container / Security / Modules
+```
+
+- **模式层 M**：与 C/V/S/App 并列、由 activerecord 提供实现；C 是它的唯一写入方
+  （即"C 唯一写 ORM 处"的原意，仅指这一层）。
+- **Service 私有 M**：**不是与 C 并列的一层，而是 Service 内部对 M 的使用方式**。
+  Service 自己定义 schema / 管事务，连接池由 App 配置并经 Container 注入；C 完全
+  不感知。**"私有"指用途与后端绑定，不是必须另写一套类**——ActiveRecord 类围绕
+  真实表设计，App M 与 Service M 可复用同一份，也可各自二次派生、混入各自接口、
+  绑不同后端。
+- **"有私有 M"不构成独立成 App 的理由**——这是 Service 的常态。独立 App 仍需
+  "自有数据 + 多端入口 + 独立身份/部署契约"。
+
+分层的职责与退化判据（防止为了分层而分层）：
+
+- `Service`：**自治的小王国**——封装一个能力及其**私有 M**，结构保持简单；自己
+  管理这些存储的数据、schema 与事务（**连接池生命周期归 Container**）。
+  **Service 内部也可以是 MVC（M/V/C），但不得再内嵌 Service**——保持原子化；
+  它的 MVC 是为 App 服务的，**不直接开 Web 服务**。公开签名只接受/返回普通数据
+  或 V，**不得暴露内部派生 M 类型**（复用同一份规范 AR 类不算泄漏；泄漏是指 C
+  依赖了 Service 内部的派生 / 混入细节）。可独立测试（用测试存储或 fake），
+  不要求"无 DB"。
+- `Controller`：一组 **Action**（动作）的宿主 + 一组 **Feature**（功能类）的实例列表。
+  - **Action** = 一个用例：调 Service、**直接读写模式层 M**、装配 V；签名统一为
+    `(ctx: ActionContext) -> V`，可以是 `action_xxx()` 方法或独立 callable 类。若某 Action
+    只是透传 Service 单调用（无编排/写模式层 M），则它没有价值，让 adapter 直连 Service。
+  - **Feature** = 一个可挂载的横切功能（access / logging / idempotency / audit…），以
+    `FeatureClass(ConfigClass(...))` 实例形式列在 Controller 上，所有 Action 共享；
+    按列表顺序包裹 Action 执行。详见"Controller：Actions + Features"。
+- `View`：纯数据信封（截断标记 / 游标 / freshness），不做渲染和序列化，序列化
+  交给各 adapter。若 V 只是 dump ORM 对象，则与 Pydantic/response_model 重复，应砍。
+- `Adapter`：哑翻译层——协议 ↔ V、凭证提取、错误映射；**禁写流程、禁 import 任何
+  持久化模块（含 Service 私有 M）**。这样"同时支持 FastAPI 和 Flask"的成本才可控
+  （对应守护规则"流程只写一份"）。
+
+### 后端与连接池：App 配置阶段决定
+
+Service 私有 M 与模式层 M **是否同一个数据库，不由框架或 Service 决定，由 App 配置
+决定**。App 可以全局设一个连接池给所有后端共享，也可以分组：一组 Service 共用一个
+小池、Web 模式层 M 用大池；池大小、超时、回收/保持时间各异，同库不同 schema 或不同
+物理库皆可。Redis、对象存储同理，都算"后端"。
+
+**M 类本身也可复用或派生**：围绕真实表的 ActiveRecord 类写一份即可，没必要写两份；
+不同场合可二次派生、混入各自接口封装、绑定不同后端连接。例如 tracker 的 App MVC 与
+GitHub Service 都会访问仓库 / runs 数据——基类共享，派生类与后端绑定各自决定。
+
+框架侧机制：
+
+- `StorageModule` 注册**命名后端**及其池参数（这是配置的落点，不是新抽象层）；
+- **Service 不能单独启动**：无端点、无 main、无独立部署。由 App / Container 按配置
+  **实例化 Service 并注入参数**（含数据库配置 / 后端句柄），Service 只是被调用的原语集合；
+- Container 统一持有后端的开闭生命周期（`core/` 的 init/upgrade），Service 只用不关。
+
+使"配置可自由切换"成立的不变式：
+
+1. **不得在代码中固化跨边界 join / 外键**——即使当前同库、AR 类可复用，App M 与
+   Service M 之间的关联也只能靠 C 编排；否则分库后就不是只改配置能解决的。
+2. **Service 不创建/关闭连接池**，只使用注入的句柄；所有权归 Container。
+3. **每个后端自带 schema 迁移声明**，由各自模块提供，App init/upgrade 统一执行。
+4. 同库 ↔ 分库切换**不改 Service / C 代码**，只改配置。
+
+### 示例：github-actions-tracker 的划分
+
+| 角色 | 职责 | 持久化 |
+|---|---|---|
+| GitHub Service | 与 GitHub 的一切交互：凭据管理（token / webhook secret）、webhook payload 解析、调用 GitHub API；向 C 暴露封装好的原语 | **私有 M**：凭据表；DB 配置由 App 实例化时注入 |
+| 模式层 M | 仓库（含 secret）、runs 等领域表 | activerecord；App 配置连接池 |
+| Webhook Controller | 列 `AccessFeature(AccessConfig(credential=HMAC))`（adapter 提取签名头、security 核验签）；Action 内只做 调 Service 原语 → 更新模式层 M → 装配 V | 只用模式层 M |
+| FastAPI / CLI / MCP adapter | 协议 ↔ V、凭证提取、错误映射 | 不碰持久化 |
+
+表中两类 M **不等于两套类**：tracker 的 App MVC 与 GitHub Service 都可能访问仓库 /
+runs 数据——AR 类围绕真实表写一份，可复用或二次派生、绑不同后端。划分的依据是
+"谁编排 / 谁暴露原语"，不是"表归谁"。
+
+Controller **可以很薄**——webhook C 就是上述几步，这正是预期形状，不要为了"编排感"
+把它写胖；它的价值在于承担用例边界（回调后的验签、更新数据表都在这里和模式层 M），
+而与外部系统交互的细节全在 Service 里。
+
+### 框架级 Service：判断准则与清单
+
+框架**不实现领域 Service**（GitHub / email / calendar 等由应用自己实现，见上例）。
+判断一个 Service 是否属于框架：
+
+| 条件 | 归属 |
+|---|---|
+| 领域专属（GitHub / IMAP / 某外部 API） | 应用自己实现 |
+| 纯协议函数、无状态（验签算法、scope 判定逻辑） | `core/security` 的 async 纯函数 |
+| 可插拔的后端实现（Redis / 对象存储 / 外部 client） | `modules/` 的 ProviderModule / StorageModule |
+| 领域无关、有私有状态、所有成员都要 | **框架级 Service** |
+
+**确定要做（v0 首发候选，具体签名仍需收割）：**
+
+1. **JWKS / Token 验证 Service（有状态的那一半）**：Keycloak 是发行者，但资源服务器侧
+   的本地验证是框架职责。`core/security` 放协议无关的纯验证函数 + 凭证提取接口；
+   框架 Service 负责 JWKS 拉取、缓存、刷新（私有 M = 缓存），App 注入 issuer/aud 配置。
+   这是四端共享身份语义的前提。
+2. **DelegatedActionLinkService**：原则 5 已定它是框架特性而非应用私货；天然有状态
+   （短 TTL、jti 单次兑换、purpose 绑定、兑换后校验 TOTP/WebAuthn），私有 M = jti
+   存储 + 过期时间。App 实例化并注入后端配置，C 调其原语。
+
+**待收割确认（候选，不进 v0 首发）**：CacheService（有界缓存 + TTL + freshness）、
+AuditService（审计写入 + 按 scope 查）、BoundedRetrievalService（cursor / 截断状态）、
+AsyncPrimitive / TaskQueue Service。按"框架不为先"纪律，每项须在 tracker 已验证截面
+找到对应物才进 v0；其中 TaskQueue 最易越界——"异步原语"是家族成员的业务领域，
+不是框架基础设施。
+
+**明确不做**：域 Service、Provider 实现（应用经 ProviderModule 注册）、Web 框架
+adapter（属 Shell）、Auth Server（Keycloak）、通用 UoW / Repository 抽象（guard 禁止）。
+
+**约束**：框架级 Service 的私有 M 同样走"命名后端配置"，不因"框架自带"而开特例
+自开连接池。
+
+### Controller：Actions + Features（三家调研结论）
+
+对照 Django 5.2 / Laravel 13.x / Yii2 官方文档，三家在 Controller 上高度共识：
+**一个动作 = 一个单方法可调用对象**；**跨切面按端点声明**（Django 装饰器 / CBV mixin
+属性、Laravel middleware / FormRequest(`rules`+`authorize`) / Policy、Yii2 `behaviors()`
++ `AccessControl::$rules`）；**命名路由可反查**；**配置式命名组件注册表**（Yii2
+`components`）。Yii2 更是明确的 **Controller 下分 Action**（`actionXxx()` 内联方法 /
+standalone Action 类 / `actions()` 映射）。这些印证了我们的设计方向。
+
+**采用的模型（协议无关）**：
+
+1. **Controller = Actions + Features**。Action 是动作单元（签名 `(ctx: ActionContext) -> V`），
+   Feature 是横切功能类。两者都是"类 + 配置"：
+   - **Feature = 类 + 配置类**，以 `FeatureClass(ConfigClass(...))` 实例列在 Controller 上，
+     所有 Action 共享，按列表顺序包裹 Action 执行。不列 = 不启用；用默认配置 = 默认功能；
+     换配置 = 同类传不同 Config；换功能 = 换类。**框架不搞注册/覆盖/默认策略机制**——就是
+     普通 Python 组合。
+   - **Action 形态**：`action_xxx()` 方法（action id = `xxx`）或独立 callable 类
+     （`__call__`），签名一致即可。一个 Controller 注册一次，四端各自发现其全部 Action
+     （REST 多路由 / MCP 多 tool / CLI 多子命令）。
+   - **配置粒度**：Feature 实例共享于 Controller 级；per-action 差异（如各 Action 的 scope）
+     放进 Feature 的 Config（如 `AccessConfig.scopes_by_action`），不另建机制。
+2. **框架自带的 Feature 类**：v0 提供 `AccessFeature`、`LoggingFeature` 及其 Config 类；
+   其余功能由应用按需写类，框架不拟清单。Feature 类强制 sync/async 成对、方法同名；
+   **Config 类共享**（纯数据，不分轨）。需持久化的 Feature（如 access 的 JWKS 缓存 +
+   限速计数器）声明**命名后端**，走 App 配置与 contextvars 隔离（见"后端与连接池"）。
+3. **端点命名与反查**：`register_*` 原语给 Action 起名，`DelegatedActionLinkService` 按名字
+   生成确认链接，避免硬编码路径；URL 生成仍归 adapter。
+
+**印证，不改设计**：Yii2 配置式 `components` + DI 分离，正是"命名后端 + App 配置注入"
+的先例；三家通用 CRUD 基类（Django generic CBV / Laravel resource / Yii
+ActiveController）官方文档均指出其定制限制——再次支持"CRUD 基类不进 core"。
+
+**不采纳**：HTTP middleware 链与 Request 绑定（MCP / CLI 无法复用）；`Yii::$app` 式全局
+service locator（隐式、不利测试）；Django CBV 深 mixin（守护规则要求流程可静态检查）；
+按命名约定做隐式 model binding（绑死表与路由）。
+
+依据：Django 5.2 `docs.djangoproject.com/en/5.2/topics/http/{views,decorators,middleware}`；
+Laravel 13.x `laravel.com/docs/13.x/{controllers,authorization,middleware,routing}`；
+Yii2 `yiiframework.com/doc/guide/2.0/en/{structure-controllers,security-authorization,concept-service-locator}`。
+
+### 同步/异步双轨与 Controller 生命周期
+
+- **类级别成对、方法同名**：`X` / `AsyncX` 两个类，公开方法名完全一致（`action_xxx`、
+  `list_runs`、`init`…，`Feature` 的包裹方法同理），同步类用 `def`、异步类用 `async def`。
+  Service / Controller / Action / Feature / Container / 注册原语全部强制成对；Config /
+  V / 元数据为纯数据、不分轨。guard 检查成对性、方法名一致，缺一轨不通过。
+- **不依赖 bridge**：Flask / CLI / stdio MCP 走同步类，FastAPI / HTTP MCP 走异步类，
+  各自整条调用链原生同轨，避免 loop 绑定坑。
+- **Controller 全局常驻（单例）**：由 Container 持有；因无状态要求可跨请求复用。guard
+  静态检查：Controller / Action / Feature 不得有可变实例属性，动作执行中不得给 `self`
+  赋值；请求态一律进 `ActionContext` / contextvars。若 guard 无法可靠检查，退回每请求
+  新建（Django CBV 先例）。
+- 按请求选后端 / Service 变体不能靠实例状态，须走 Context 中的策略。
+
+**应用拓扑不规定**：框架只提供 `register_*_rest / register_web / register_mcp`
+之类的注册原语，由开发者决定挂一个 app（统一路由 / 连接池 / 依赖服务）还是多个
+app。REST 内部按职责再分（用户调用 / 第三方回调）同理，各用不同凭证提取器。
+
 ## 架构原则
 
 1. **框架不为先，收割为先**：API 从真实实例截面收集（2026-11-06 修订：收割
    依据 = github-actions-tracker 的已验证截面 + API 冻结面纪律；email-tracker
    暂缓，恢复后作为 v0.x 增量来源）。不做凭空设计。
-2. **模式名即契约**：`Service`（能力封装）· `M`（models 叶子）· `V`（协议无关
-   返回）· `C`（controllers 流程，唯一写 ORM 处）· `App`（adapters/*/app.py +
-   container.py 装配）。分层只允许向下调用。
+2. **模式名即契约**：`Service`（能力封装，自带私有 M）· `M`（模式层 models 叶子，
+   由 C 唯一写入）· `V`（协议无关返回）· `C`（controllers 流程编排）· `App`
+   （adapters/*/app.py + container.py 装配）。分层只允许向下调用；Service 私有 M
+   不参与该分层，C 不感知（两种 M 的归属见"框架边界"）。
 3. **四端一体**：MCP / REST / Web / CLI 四个 Shell 同构装配；认证授权是**框架核**
    的横切能力（JWT/JWKS、scope），四端共享同一身份语义——这是从
    `python-mcpserver` 吸收后的最大架构收益。
@@ -43,8 +244,12 @@ Agent Data Plane（家族：外部域权威数据的跟踪/缓存/有界检索/�
    TOTP/WebAuthn）是框架特性，不是应用私货。
 6. **扩展点是模块**：`StorageModule` / `ProviderModule` / `FrontendModule` 由
    应用注册，框架不写死任何域实现。
-7. **守护测试随框架分发**：模式的硬规则（禁 UoW、适配层禁 import models、流程
-   只写一份、输出有界）做成 conftest 基元，应用项目发引入即自动受约束。
+7. **守护测试随框架分发**：模式的硬规则（禁 UoW：指 C 与模式层 M 之间不得再插入
+   UoW 抽象层，Service 私有持久化的内部组织由 Service 自定；适配层禁 import 任何
+   持久化模块；Service 公开签名禁暴露私有 M 类型；流程只写一份；输出有界；
+   **X / AsyncX 成对且方法名一致**；**Controller / Action / Feature 无可变实例状态**；
+   **Action 签名统一为 `(ctx: ActionContext) -> V`**）做成 conftest 基元，应用项目
+   发引入即自动受约束。
 
 ## 吸收计划（python-mcpserver）
 
@@ -66,7 +271,12 @@ mcpserver 冻结最后 1.0 版本、只收 bugfix、置顶弃用指引。
 
 1. 文件头注释：`# src/rhosocial/agentplane/xxx.py`
 2. 行宽 100 字符；类型注解 3.10+；LF 结尾（`.gitattributes` 已强制）
-3. Sync/Async 对称：模型层成对提供 X / AsyncX，服务层端到端异步
+3. Sync/Async 双轨（**强制成对**）：同步/异步是**类级别**的区分
+   （`GitHubService` / `AsyncGitHubService`、`ListRunsController` /
+   `AsyncListRunsController`、`AccessFeature` / `AsyncAccessFeature`），两个类的公开
+   方法**同名**（都叫 `action_xxx()`、`list_runs()`、`init()`…），仅一为 `def`、
+   一为 `async def`。Service / Controller / Action / Feature / Container 都必须成对
+   出现，由 guard 检查；Config / V / 元数据不分轨。不以 bridge 兜底的单轨实现替代。
 4. 本地测试只涉当前改动，单次 ≤180 秒；全量交给远程 CI
 
 ## 目录结构（规划，抽取期定稿）
@@ -81,6 +291,79 @@ src/rhosocial/agentplane/
 └── guard/           # 架构守护测试基元（conftest 可引入）
 ```
 
+## 实施计划与 A0/A1 骨架契约（2026-11-21 拍板）
+
+分两阶段推进：
+
+**阶段 1 — 框架实现**
+
+1. 冻结本节的 A0/A1 契约（代码动手前的最后闸门）。
+2. 核心骨架：Container / settings / 生命周期、命名后端、双轨 Service / Controller /
+   Action / Feature / View 基类、security 纯函数、按类选轨的注册原语。
+3. `tests/unit/` 与 `tests/guard/`——守护测试随框架分发，属阶段 1 交付物。
+
+**阶段 2 — examples 与验收**
+
+- `examples/{fastapi,flask,mcpserver,cli}_app/`，各带 smoke test：同一 Controller 经
+  四端调用、断言 V 一致，作为"四端一体"的验收。
+- `tests/examples/`；mcpserver example 排在最后（依赖 A2）。
+- FastAPI 走异步轨；Flask / CLI 走同步轨；MCP 两轨都验（stdio + HTTP）。
+- 四个 example 各覆盖一种凭证方案：bearer / hmac / none + 本地身份 / stdio 固定身份。
+- **入参校验示范是 examples 的职责之一**：至少给出两种写法——不校验（纯 `Input` 数据
+  类）与 `[pydantic]` extra 下的 `Input` 模型；后者要演示 `protocol_schema()` 如何
+  生成 MCP tool inputSchema 与 CLI 参数 / 帮助文本，以及四端各自的校验失败映射
+  （422 / 表单回显 / MCP error / exit code）。
+
+**A0/A1 冻结面（骨架契约）**
+
+```python
+# Feature = 类 + 配置类；不列 = 不启用，默认配置 = 默认功能，换配置 = 同类传不同 Config
+class AccessConfig:                          # 纯数据，不分轨
+    credential: str = "bearer"               # bearer | hmac | none
+    scopes_by_action: dict[str, frozenset[str]] = {}
+    rate: str | None = None
+
+class AccessFeature:                         # 同步轨
+    def __init__(self, config: AccessConfig) -> ...
+    def wrap(self, action, ctx: ActionContext) -> V: ...   # 有效性→访问权→限速
+
+class AsyncAccessFeature:                    # 异步轨：同名 wrap
+    async def wrap(self, action, ctx: ActionContext) -> V: ...
+
+class RunsController:                        # 同步轨：Flask / CLI
+    features = [AccessFeature(AccessConfig()), LoggingFeature(LoggingConfig())]
+
+    def __init__(self, github: GitHubService): ...
+    def action_list(self, ctx: ActionContext) -> V: ...     # action id = "list"
+
+class AsyncRunsController:                   # 异步轨：FastAPI / HTTP MCP
+    features = [AsyncAccessFeature(AccessConfig()), AsyncLoggingFeature(LoggingConfig())]
+
+    def __init__(self, github: AsyncGitHubService): ...
+    async def action_list(self, ctx: ActionContext) -> V: ...  # 同名 action
+```
+
+- **Action 两种形态**：`action_xxx()` 方法，或独立 callable 类（`__call__`），签名统一
+  `(ctx: ActionContext) -> V`。一个 Controller 注册一次，四端发现其全部 Action
+  （REST 多路由 / MCP 多 tool / CLI 多子命令）。action 名供 `DelegatedActionLinkService`
+  按名生成链接。
+- Feature 按 `features` 列表顺序包裹 Action 执行；框架 v0 只提供 `AccessFeature` /
+  `LoggingFeature` 及其 Config，其余由应用写类。需持久化的 Feature 声明命名后端。
+- `Service` 成对：`GitHubService.list_runs()` / `AsyncGitHubService.list_runs()`。
+- `Container` / `AsyncContainer` 成对，同名 `init()`（一为 `def`、一为 `async def`）。
+- 注册原语按传入类自动选轨：`register_rest(app, container, RunsController, ...)`。
+- `ActionContext`：identity、scopes、input、trace_id、请求级 session；不含 HTTP 类型，
+  也不含 Service 私有 M 的句柄。
+- **参数校验可选**：`Input` 只是协议无关的输入契约；core 仅以 `typing.Protocol` 定义
+  `from_protocol_data()` / `protocol_schema()`，**零第三方依赖**。是否校验、如何校验由
+  应用决定；框架只在 `[pydantic]` extra 中提供默认实现（`model_validate` /
+  `model_json_schema`），其 JSON Schema 顺带供 MCP tool inputSchema 与 CLI 参数 / 帮助
+  文本生成。校验发生在 adapter（在构造 Context 之前），Action 内不写校验；失败由
+  adapter 映射为 422 / 表单回显 / MCP error / exit code。Input 只管请求形状，业务校验
+  属于 Action / Policy。
+- `views.py`：有界结果信封（truncated / cursor / freshness），纯数据、不渲染。
+- V / Config / guard 为双轨共享。
+
 ## 状态与触发条件（2026-11-06 修订）
 
 身份线先行（vistart 拍板，email-tracker 暂缓）：
@@ -88,7 +371,8 @@ src/rhosocial/agentplane/
 - [x] **K0**：Keycloak 基线（compose + realm 骨架，claims 契约落地；2026-11-06
       实测通过，验收记录见 `deploy/keycloak/README.md`）
 - [ ] **A0/A1**：agentplane v0 内核 —— 收割依据改为 tracker 已验证截面 +
-      API 冻结面纪律（原 email-tracker 触发条款废止）
+      API 冻结面纪律（原 email-tracker 触发条款废止）；框架级 Service 首发清单
+      见"框架边界"
 - [ ] **U1/U2**：python-user 应用形态（REST+CLI → Web）—— 应用侧方案与
       细节存 python-user 仓 `.claude/plan/2026-11-06/`
       （python-user-boundary.md / app-implementation-plan.md）；
