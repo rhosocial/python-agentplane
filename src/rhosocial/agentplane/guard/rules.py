@@ -19,7 +19,12 @@ from ..actions import ActionSpec
 
 _PROTOCOL_MODULES = ("fastapi", "flask", "mcp", "argparse", "sqlalchemy")
 _FORBIDDEN_BRIDGES = ("to_thread", "run_in_executor", "asgiref", "anyio.to_thread")
-_CLI_ASYNC_RELATIVE = Path("shell/cli/async_.py")
+#: The async track's own process entries. ``asyncio.run`` is legitimate there
+#: (it drives an AsyncApplication's loop), and a bridge anywhere else.
+_ASYNC_ENTRY_POINTS = (
+    Path("shell/cli/async_.py"),
+    Path("admin/async_.py"),
+)
 
 
 def assert_no_action_methods(package_root: Path) -> None:
@@ -161,8 +166,8 @@ def assert_track_isolation(package_root: Path) -> None:
 
 
 def assert_no_bridges(package_root: Path) -> None:
-    """No cross-track runtime bridges; asyncio.run is allowed only in the async CLI."""
-    allowed_cli = package_root / _CLI_ASYNC_RELATIVE
+    """No cross-track runtime bridges; asyncio.run is allowed only as an async entry."""
+    allowed = tuple(package_root / relative for relative in _ASYNC_ENTRY_POINTS)
     for path in package_root.rglob("*.py"):
         if "guard" in path.parts:
             continue
@@ -170,8 +175,8 @@ def assert_no_bridges(package_root: Path) -> None:
         for token in _FORBIDDEN_BRIDGES:
             if token in text:
                 raise AssertionError(f"{path}: forbidden cross-track bridge {token!r}")
-        if path != allowed_cli and "asyncio.run" in text:
-            raise AssertionError(f"{path}: asyncio.run is only allowed in {allowed_cli}")
+        if path not in allowed and "asyncio.run" in text:
+            raise AssertionError(f"{path}: asyncio.run is only allowed in {allowed}")
 
 
 def assert_core_is_protocol_free(package_root: Path) -> None:

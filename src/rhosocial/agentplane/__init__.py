@@ -33,6 +33,7 @@ from .actions import (
 from .context import ActionContext, Outcome, outcome_from
 from .core.build import BuildInfo, build_info
 from .core.settings import load_dotenv, settings_from_env
+from .core.storage.base import SchemaState, TablePrefix
 from .errors import (
     AgentplaneError,
     DuplicateObject,
@@ -88,6 +89,16 @@ _LAZY: dict[str, tuple[str, str]] = {
     "InMemoryRateLimiter": ("security.sync", "InMemoryRateLimiter"),
     "AsyncInMemoryUserDirectory": ("security.async_", "AsyncInMemoryUserDirectory"),
     "AsyncInMemoryRateLimiter": ("security.async_", "AsyncInMemoryRateLimiter"),
+    "Container": ("core.container.sync", "Container"),
+    "AsyncContainer": ("core.container.async_", "AsyncContainer"),
+    "StorageModule": ("core.storage.sync", "StorageModule"),
+    "NullStorage": ("core.storage.sync", "NullStorage"),
+    "AsyncStorageModule": ("core.storage.async_", "AsyncStorageModule"),
+    "AsyncNullStorage": ("core.storage.async_", "AsyncNullStorage"),
+    "ConnectionSource": ("core.connection.sync", "ConnectionSource"),
+    "AsyncConnectionSource": ("core.connection.async_", "AsyncConnectionSource"),
+    "StorageLifecycle": ("core.lifecycle.sync", "StorageLifecycle"),
+    "AsyncStorageLifecycle": ("core.lifecycle.async_", "AsyncStorageLifecycle"),
 }
 
 
@@ -126,6 +137,8 @@ __all__ = [
     "build_info",
     "load_dotenv",
     "settings_from_env",
+    "SchemaState",
+    "TablePrefix",
     "AgentplaneError",
     "DuplicateObject",
     "NotFound",

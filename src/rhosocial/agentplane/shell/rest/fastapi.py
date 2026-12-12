@@ -23,6 +23,8 @@ from .render import to_payload
 
 logger = logging.getLogger("rhosocial.agentplane.rest.fastapi")
 
+_PING_BUDGET_SECONDS = 2.0
+
 
 def mount(application: AsyncApplication, app: FastAPI, *, probes: bool = True) -> None:
     """Register every ActionSpec with a rest binding as a FastAPI route."""
@@ -49,19 +51,31 @@ def mount(application: AsyncApplication, app: FastAPI, *, probes: bool = True) -
             status_code=spec.rest.status,
         )
     if probes:
-        mount_probes(app, application.title)
+        mount_probes(app, application.title, container=application.container)
 
 
-def mount_probes(app: FastAPI, title: str) -> None:
+def mount_probes(app: FastAPI, title: str, *, container: Any = None) -> None:
     """Register ``/livez`` (zero I/O) and readiness aliases once."""
     if any(getattr(route, "path", None) == "/livez" for route in app.routes):
         return
+
+    storage = container.real_storage() if container is not None else None
+    schema = container.schema_state().as_dict() if container is not None else None
 
     async def live() -> JSONResponse:
         return JSONResponse(live_payload())
 
     async def ready() -> JSONResponse:
-        return JSONResponse(ready_payload(service=title))
+        if storage is None:
+            return JSONResponse(ready_payload(service=title, schema=schema))
+        try:
+            ok = await storage.ping(timeout_seconds=_PING_BUDGET_SECONDS)
+        except Exception:  # noqa: BLE001 - a probe must answer, never raise
+            logger.exception("readiness probe raised")
+            ok = False
+        state = ready_payload(service=title, schema=schema, storage={"ping": ok})
+        state["status"] = "ok" if ok else "unavailable"
+        return JSONResponse(state, status_code=200 if ok else 503)
 
     app.add_api_route(
         "/livez", live, methods=["GET"], include_in_schema=False, name="agentplane_probe_livez"

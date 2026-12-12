@@ -30,3 +30,7 @@ def test_probe_payloads_are_plain_data() -> None:
     ready = ready_payload(service="svc")
     assert ready["service"] == "svc"
     assert ready["storage"] == "not_configured"
+    assert ready["schema"] is None
+    ready = ready_payload(service="svc", schema={"missing_tables": []}, storage={"ping": True})
+    assert ready["storage"] == {"ping": True}
+    assert ready["schema"] == {"missing_tables": []}

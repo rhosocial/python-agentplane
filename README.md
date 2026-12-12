@@ -19,25 +19,28 @@ Agent Data Plane (the family of services)    ← e.g. python-github-actions-trac
 
 ## Status
 
-**Planning only — framework code has not started.** The only landed artifact is
-the K0 baseline: `deploy/keycloak/` (local Keycloak Docker deployment, config as
-code). The framework API is *harvested* from real instances rather than designed
-in the abstract. The harvest basis was revised on 2026-11-06: it is now the
-**verified surface of `python-github-actions-tracker` plus API-freeze discipline**,
-not the previously planned "wait for email-tracker P2" trigger. `python-email-tracker`
-is paused and will contribute only v0.x increments if it resumes.
+**A0.1–A0.5 and A1.1 have landed on `feature/c-layer`.** The K0 baseline
+(`deploy/keycloak/`, local Keycloak Docker deployment, config as code) is in
+place, and the framework core, the REST/CLI/MCP shells, the guard primitives,
+the composition root and `agentplane-admin` now exist. The framework API is
+*harvested* from real instances rather than designed in the abstract: the basis
+is the **verified surface of `python-github-actions-tracker` plus API-freeze
+discipline**, not the previously planned "wait for email-tracker P2" trigger.
+`python-email-tracker` is paused and will contribute only v0.x increments if it
+resumes.
 
 Work order (identity line first, per vistart's 2026-11-06 decision):
 
 - [x] **K0** — Keycloak baseline (compose + realm skeleton; verified 2026-11-06,
       see `deploy/keycloak/README.md`)
 - [ ] **A0/A1** — agentplane v0 core (ActionSpec, paired Action/Controller/
-      Surface/Application, View, security core, guard primitives) ← *A0.1
-      contract frozen; A0.2 REST, A0.3 CLI, A0.4 guard/probes, A1.1 MCP landed*
+      Surface/Application, View, security core, guard primitives, Container and
+      `agentplane-admin`) ← *A0.1–A0.5 and A1.1 landed on `feature/c-layer`*
+- [ ] **A1.2** — Web shell (SSR safety pages, CSRF, delegated action links)
 - [ ] **U1/U2** — python-user application shape (REST+CLI → Web; app-side plans
       live in the python-user repo)
-- [ ] **A2** — shell/mcp + KeycloakIdentity + provisioning (incl. absorbing the
-      last python-mcpserver 1.0 source)
+- [ ] **A2** — provisioning and Keycloak rollout (the MCP shell and
+      `AsyncKeycloakResolver` already landed in A1.1)
 - [ ] tracker migration onto the framework = acceptance test; mcpserver
       deprecated after an observation period
 

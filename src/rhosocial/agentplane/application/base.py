@@ -15,6 +15,9 @@ from typing import Any, Protocol
 from ..actions import ActionSpec
 from ..errors import NotFound, ValidationError
 
+#: Protocol names an ActionSpec may bind, in inventory order.
+PROTOCOLS = ("rest", "cli", "mcp", "web")
+
 
 class MountedActionLike(Protocol):
     @property
@@ -74,11 +77,42 @@ def find_mounted(
     return mounted
 
 
-def inventory(actions: Iterable[MountedActionLike]) -> list[dict[str, Any]]:
-    """Deterministic route/tool/command inventory."""
+def inventory(
+    actions: Iterable[MountedActionLike],
+    protocol: str | None = None,
+) -> list[dict[str, Any]]:
+    """Deterministic route/tool/command inventory.
+
+    With ``protocol`` given, only actions bound to that protocol are listed;
+    an unknown protocol name is a hard error rather than an empty list.
+    """
+    if protocol is not None and protocol not in PROTOCOLS:
+        raise ValidationError(
+            f"unknown protocol {protocol!r}",
+            details={"protocol": protocol, "known": list(PROTOCOLS)},
+        )
     rows = []
     for mounted in actions:
-        row = mounted.spec.as_dict()
+        spec = mounted.spec
+        if protocol is not None:
+            binding = getattr(spec, protocol)
+            if binding is None or protocol not in spec.surfaces:
+                continue
+        row = spec.as_dict()
         row["surface"] = mounted.surface
         rows.append(row)
     return sorted(rows, key=lambda row: str(row["id"]))
+
+
+def default_resources(container: Any) -> dict[str, Any]:
+    """The request-scoped handles an Application hands to every Action.
+
+    Only ``db`` is framework-defined: it is the storage seam, which satisfies
+    the ``ConnectionSource`` shape (``connection(timeout=...)``). An Action
+    borrows inside its SQL section; no shell opens a request-level scope (D12).
+    """
+    resources: dict[str, Any] = {}
+    storage = getattr(container, "storage", None)
+    if storage is not None:
+        resources["db"] = storage
+    return resources

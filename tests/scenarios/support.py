@@ -16,6 +16,8 @@ from rhosocial.agentplane.action.async_ import AsyncAction
 from rhosocial.agentplane.action.sync import Action
 from rhosocial.agentplane.application.async_ import AsyncApplication, AsyncMountedAction
 from rhosocial.agentplane.application.sync import Application, MountedAction
+from rhosocial.agentplane.core.container.async_ import AsyncContainer
+from rhosocial.agentplane.core.container.sync import Container
 from rhosocial.agentplane.security.async_ import (
     AsyncInMemoryRateLimiter,
     AsyncInMemoryUserDirectory,
@@ -140,7 +142,7 @@ def sync_application() -> Application:
     return Application(
         title="test-sync",
         settings=None,
-        container=object(),
+        container=Container(),
         actions=tuple(
             MountedAction(spec=spec, surface="rest")
             for spec in _specs((ReadAction, AdminAction, StrictAction, ItemAction), "sync")
@@ -161,7 +163,7 @@ def async_application() -> AsyncApplication:
     return AsyncApplication(
         title="test-async",
         settings=None,
-        container=object(),
+        container=AsyncContainer(),
         actions=tuple(
             AsyncMountedAction(spec=spec, surface="rest")
             for spec in _specs(

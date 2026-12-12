@@ -1,6 +1,6 @@
 # src/rhosocial/agentplane/application/async_.py
 
-"""Async Application: assembly root for FastAPI/FastMCP/async-CLI/web-async.
+"""Async Application: assembly root for FastAPI/MCP/async-CLI/web-async.
 
 Never imports ``application/sync.py`` or any sync Action.
 """
@@ -18,7 +18,7 @@ from ..context import ActionContext
 from ..errors import ValidationError
 from ..surfaces.async_ import AsyncSurface
 from ..views import V
-from .base import find_mounted, inventory, validate_mounted
+from .base import default_resources, find_mounted, inventory, validate_mounted
 
 
 @dataclass(frozen=True)
@@ -63,10 +63,11 @@ class AsyncApplication:
                 details={"surface": surface_name},
             )
         ctx.bind_action(mounted.spec)
+        ctx.resources = {**default_resources(self.container), **ctx.resources}
         return await surface_obj.invoke(mounted.spec.action.run, ctx)
 
-    def inventory(self) -> list[dict[str, Any]]:
-        return inventory(self.actions)
+    def inventory(self, protocol: str | None = None) -> list[dict[str, Any]]:
+        return inventory(self.actions, protocol)
 
     # --- shell seams (A0.2/A0.3/A1 implement the bodies) ------------------
 

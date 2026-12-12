@@ -17,7 +17,7 @@ from ..actions import ActionSpec
 from ..context import ActionContext
 from ..surfaces.sync import Surface
 from ..views import V
-from .base import find_mounted, inventory, validate_mounted
+from .base import default_resources, find_mounted, inventory, validate_mounted
 
 
 @dataclass(frozen=True)
@@ -64,10 +64,11 @@ class Application:
                 details={"surface": surface_name},
             )
         ctx.bind_action(mounted.spec)
+        ctx.resources = {**default_resources(self.container), **ctx.resources}
         return surface_obj.invoke(mounted.spec.action.run, ctx)
 
-    def inventory(self) -> list[dict[str, Any]]:
-        return inventory(self.actions)
+    def inventory(self, protocol: str | None = None) -> list[dict[str, Any]]:
+        return inventory(self.actions, protocol)
 
     # --- shell seams (A0.2/A0.3 implement the bodies) ---------------------
 

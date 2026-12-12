@@ -59,6 +59,9 @@ mcp = [
 Homepage = "https://github.com/rhosocial/python-agentplane"
 Repository = "https://github.com/rhosocial/python-agentplane"
 
+[project.scripts]
+agentplane-admin = "rhosocial.agentplane.admin:main"
+
 [tool.setuptools.packages.find]
 where = ["src"]
 # rhosocial/ is a PEP 420 namespace so this can coexist with

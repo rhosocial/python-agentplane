@@ -25,6 +25,7 @@ from .render import to_payload
 logger = logging.getLogger("rhosocial.agentplane.rest.flask")
 
 _PATH_PARAM = re.compile(r"{([a-zA-Z_][a-zA-Z0-9_]*)}")
+_PING_BUDGET_SECONDS = 2.0
 
 
 def mount(application: Application, app: Flask, *, probes: bool = True) -> None:
@@ -53,20 +54,32 @@ def mount(application: Application, app: Flask, *, probes: bool = True) -> None:
             methods=[method],
         )
     if probes:
-        mount_probes(app, application.title)
+        mount_probes(app, application.title, container=application.container)
 
 
-def mount_probes(app: Flask, title: str) -> None:
+def mount_probes(app: Flask, title: str, *, container: Any = None) -> None:
     """Register ``/livez`` (zero I/O) and readiness aliases once."""
     existing = {rule.rule for rule in app.url_map.iter_rules()}
     if "/livez" in existing:
         return
 
+    storage = container.real_storage() if container is not None else None
+    schema = container.schema_state().as_dict() if container is not None else None
+
     def live() -> ResponseReturnValue:
         return jsonify(live_payload())
 
     def ready() -> ResponseReturnValue:
-        return jsonify(ready_payload(service=title))
+        if storage is None:
+            return jsonify(ready_payload(service=title, schema=schema))
+        try:
+            ok = storage.ping(timeout_seconds=_PING_BUDGET_SECONDS)
+        except Exception:  # noqa: BLE001 - a probe must answer, never raise
+            logger.exception("readiness probe raised")
+            ok = False
+        state = ready_payload(service=title, schema=schema, storage={"ping": ok})
+        state["status"] = "ok" if ok else "unavailable"
+        return jsonify(state), 200 if ok else 503, {}
 
     app.add_url_rule("/livez", endpoint="agentplane_probe_livez", view_func=live, methods=["GET"])
     for path in HEALTH_PATHS[1:]:
