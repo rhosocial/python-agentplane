@@ -62,7 +62,7 @@ def _build_tool(application: AsyncApplication, spec: ActionSpec) -> Tool:
         fn=_tool_fn(application, spec, mcp),
         name=mcp.tool,
         title=mcp.title,
-        description=spec.summary or spec.id,
+        description=mcp.description or spec.summary or spec.id,
         parameters=schema,
         fn_metadata=FuncMetadata(arg_model=args_model),
         is_async=True,

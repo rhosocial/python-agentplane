@@ -12,6 +12,7 @@ from rhosocial.agentplane import (
 )
 from rhosocial.agentplane.action.async_ import AsyncAction
 from rhosocial.agentplane.application.async_ import AsyncApplication, AsyncMountedAction
+from rhosocial.agentplane.core.container.async_ import AsyncContainer
 from rhosocial.agentplane.surfaces.async_ import abare_surface
 
 
@@ -73,6 +74,28 @@ def _app(spec: ActionSpec) -> AsyncApplication:
         actions=(AsyncMountedAction(spec=spec, surface="mcp"),),
         surfaces={"mcp": abare_surface("mcp")},
     )
+
+
+def test_tool_description_comes_from_the_binding() -> None:
+    server = MCPServer("test")
+    spec = ActionSpec(
+        id="echo",
+        action=_Echo(),
+        track="async",
+        credential="none",
+        surfaces=frozenset({"mcp"}),
+        mcp=McpBinding(tool="echo", description="full model-facing text"),
+    )
+    AsyncApplication(
+        title="test",
+        settings=None,
+        container=AsyncContainer(),
+        actions=(AsyncMountedAction(spec=spec, surface="mcp"),),
+        surfaces={"mcp": abare_surface("mcp")},
+    ).mount_mcp(server)
+    tool = server._tool_manager.get_tool("echo")
+    assert tool is not None
+    assert tool.description == "full model-facing text"
 
 
 async def test_tool_is_registered_with_protocol_schema() -> None:

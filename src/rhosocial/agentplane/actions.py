@@ -97,6 +97,8 @@ class McpBinding:
 
     tool: str
     title: str | None = None
+    #: Full tool description shown to the model. Falls back to the spec summary.
+    description: str | None = None
     read_only_hint: bool | None = None
     destructive_hint: bool | None = None
     idempotent_hint: bool | None = None
