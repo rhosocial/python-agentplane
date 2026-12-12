@@ -101,6 +101,8 @@ def collect_input(spec: ActionSpec, args: argparse.Namespace) -> dict[str, Any]:
 
 def render_payload(view: Any) -> Any:
     payload = render_view(view)
+    if payload is None:
+        return None
     if isinstance(payload, (dict, list)):
         return payload
     return {"data": payload}
