@@ -133,6 +133,25 @@ class WebBinding:
 
 
 @dataclass(frozen=True)
+class McpResourceBinding:
+    """How one action appears as an MCP resource (a URI template).
+
+    The template's variables become the action's input mapping, so
+    ``tracker://runs/{run_id}/status`` reaches the action as ``{"run_id": ...}``.
+    """
+
+    uri: str
+    name: str | None = None
+    title: str | None = None
+    description: str | None = None
+    mime_type: str | None = None
+
+    def __post_init__(self) -> None:
+        if not self.uri:
+            raise ValidationError("mcp resource needs a non-empty uri template")
+
+
+@dataclass(frozen=True)
 class ActionSpec:
     """The single source of truth for one action.
 
@@ -156,6 +175,7 @@ class ActionSpec:
     rest: RestBinding | None = None
     cli: CliBinding | None = None
     mcp: McpBinding | None = None
+    mcp_resource: McpResourceBinding | None = None
     web: WebBinding | None = None
 
     def __post_init__(self) -> None:
@@ -192,6 +212,7 @@ class ActionSpec:
             ("rest", self.rest),
             ("cli", self.cli),
             ("mcp", self.mcp),
+            ("mcp", self.mcp_resource),
             ("web", self.web),
         ):
             if binding is not None and name not in self.surfaces:
@@ -219,5 +240,6 @@ class ActionSpec:
             "rest": asdict(self.rest) if self.rest is not None else None,
             "cli": asdict(self.cli) if self.cli is not None else None,
             "mcp": asdict(self.mcp) if self.mcp is not None else None,
+            "mcp_resource": (asdict(self.mcp_resource) if self.mcp_resource is not None else None),
             "web": asdict(self.web) if self.web is not None else None,
         }

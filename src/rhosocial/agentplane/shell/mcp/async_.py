@@ -32,23 +32,95 @@ _TOOL_NAME = "agentplane"
 
 
 def mount(application: AsyncApplication, server: MCPServer) -> None:
-    """Register every ActionSpec with an MCP binding as a tool."""
+    """Register every MCP-bound ActionSpec as a tool and/or a resource."""
     if not hasattr(server, "_tool_manager"):
         raise TypeError("MCP shell requires an mcp.server.mcpserver.MCPServer")
 
-    seen: set[str] = set()
+    seen_tools: set[str] = set()
+    seen_resources: set[str] = set()
     for mounted in application.actions:
         spec = mounted.spec
-        if "mcp" not in spec.surfaces or spec.mcp is None:
+        if "mcp" not in spec.surfaces:
             continue
-        if spec.mcp.tool in seen:
-            raise ValidationError(
-                f"duplicate MCP tool {spec.mcp.tool!r}",
-                details={"tool": spec.mcp.tool},
-            )
-        seen.add(spec.mcp.tool)
-        tool = _build_tool(application, spec)
-        server._tool_manager._tools[tool.name] = tool
+        if spec.mcp is not None:
+            if spec.mcp.tool in seen_tools:
+                raise ValidationError(
+                    f"duplicate MCP tool {spec.mcp.tool!r}",
+                    details={"tool": spec.mcp.tool},
+                )
+            seen_tools.add(spec.mcp.tool)
+            tool = _build_tool(application, spec)
+            server._tool_manager._tools[tool.name] = tool
+        if spec.mcp_resource is not None:
+            uri = spec.mcp_resource.uri
+            if uri in seen_resources:
+                raise ValidationError(
+                    f"duplicate MCP resource {uri!r}",
+                    details={"uri": uri},
+                )
+            seen_resources.add(uri)
+            _register_resource(application, server, spec)
+
+
+def _register_resource(
+    application: AsyncApplication,
+    server: MCPServer,
+    spec: ActionSpec,
+) -> None:
+    """Register one URI-template resource whose handler dispatches the Action.
+
+    The SDK matches the template's variables against the handler's signature,
+    so the handler declares them explicitly through ``__signature__`` while the
+    real implementation accepts ``**kwargs``.
+    """
+
+    from mcp.server.mcpserver.exceptions import ResourceError
+    from mcp.shared.uri_template import UriTemplate
+
+    binding = spec.mcp_resource
+    if binding is None:  # pragma: no cover - guarded by the caller
+        return
+    params = tuple(UriTemplate.parse(binding.uri).variable_names)
+
+    async def dispatch(raw: dict[str, Any]) -> Any:
+        input_value = spec.input.from_protocol_data(raw) if spec.input is not None else raw
+        token = get_access_token()
+        identity = _principal_from_token(token)
+        ctx = ActionContext(
+            input=input_value,
+            credential=token.token if token is not None else None,
+            identity=identity,
+        )
+        ctx.transport["name"] = "mcp"
+        ctx.transport["mcp"] = {"resource": binding.uri}
+        ctx.transport["client_key"] = identity.subject if identity is not None else "mcp"
+        try:
+            return await application.dispatch(spec.id, ctx)
+        except AgentplaneError as exc:
+            raise ResourceError(f"{exc.code}: {exc}") from exc
+
+    # The SDK introspects the handler (and pydantic validates it), so the
+    # parameters must be real: a ``__signature__`` override is not enough.
+    namespace: dict[str, Any] = {
+        "__name__": __name__,
+        "_dispatch": dispatch,
+        "Any": Any,
+    }
+    signature = ", ".join(f"{name}: str" for name in params)
+    arguments = ", ".join(f"{name!r}: {name}" for name in params)
+    exec(
+        f"async def read_resource({signature}) -> Any:\n"
+        f"    return await _dispatch({{{arguments}}})\n",
+        namespace,
+    )
+    handler = namespace["read_resource"]
+    server.resource(
+        uri=binding.uri,
+        name=binding.name,
+        title=binding.title,
+        description=binding.description,
+        mime_type=binding.mime_type,
+    )(handler)
 
 
 def _build_tool(application: AsyncApplication, spec: ActionSpec) -> Tool:
