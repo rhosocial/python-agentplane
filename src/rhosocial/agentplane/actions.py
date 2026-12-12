@@ -11,7 +11,7 @@ be mounted.
 from __future__ import annotations
 
 import re
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import asdict, dataclass, field
 from typing import TYPE_CHECKING, Any, Literal, Protocol
 
@@ -82,6 +82,9 @@ class CliBinding:
     command: tuple[str, ...]
     help: str = ""
     exit_codes: Mapping[str, int] = field(default_factory=dict)
+    #: Human-mode renderer for the action's V. JSON mode always prints the raw
+    #: payload, so a renderer never changes machine output.
+    render: Callable[[Any], str] | None = None
 
     def __post_init__(self) -> None:
         if not self.command or any(not part for part in self.command):

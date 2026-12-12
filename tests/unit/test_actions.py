@@ -78,3 +78,10 @@ def test_bad_mcp_tool_name_rejected() -> None:
 def test_cli_binding_requires_command() -> None:
     with pytest.raises(ValidationError):
         _spec(cli=CliBinding(command=()))
+
+
+def test_cli_binding_carries_an_optional_renderer() -> None:
+    binding = CliBinding(command=("status",), render=lambda payload: "human")
+    assert binding.render is not None
+    assert binding.render({"x": 1}) == "human"
+    assert CliBinding(command=("status",)).render is None

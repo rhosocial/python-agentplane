@@ -88,5 +88,6 @@ class AsyncCliShell:
         if getattr(args, "json", False):
             emit_json(self._out, payload)
         else:
-            emit_human(self._out, payload)
+            render = spec.cli.render if spec.cli is not None else None
+            emit_human(self._out, render(payload) if render is not None else payload)
         return 0
