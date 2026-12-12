@@ -14,7 +14,7 @@ import logging
 from collections.abc import Awaitable, Callable, Mapping
 from typing import Any
 
-from fastapi import FastAPI, Request
+from fastapi import FastAPI, Request, Response
 from fastapi.responses import JSONResponse
 from starlette.requests import ClientDisconnect
 
@@ -114,7 +114,7 @@ def mount_probes(
 
 
 def _make_endpoint(application: AsyncApplication, spec: Any) -> Any:
-    async def endpoint(request: Request) -> JSONResponse:
+    async def endpoint(request: Request) -> Response:
         try:
             raw, body = await _raw_input(request, spec)
             ctx = build_context(
@@ -152,6 +152,8 @@ def _make_endpoint(application: AsyncApplication, spec: Any) -> Any:
                 status_code=500,
                 content=error_payload(RuntimeError("internal")),
             )
+        if spec.rest.status == 204:
+            return Response(status_code=204)
         return JSONResponse(status_code=spec.rest.status, content=to_payload(result))
 
     return endpoint

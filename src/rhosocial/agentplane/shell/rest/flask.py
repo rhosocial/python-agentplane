@@ -136,6 +136,8 @@ def _make_view(application: Application, spec: Any) -> Any:
         except Exception:  # noqa: BLE001 - shell maps unknown failures
             logger.exception("unhandled action failure: %s", spec.id)
             return jsonify(error_payload(RuntimeError("internal"))), 500, {}
+        if spec.rest.status == 204:
+            return "", 204
         return jsonify(to_payload(result)), spec.rest.status, {}
 
     return view

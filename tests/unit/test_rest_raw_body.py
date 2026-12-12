@@ -132,3 +132,26 @@ async def test_read_bounded_body_rejects_oversize_streams() -> None:
 
 async def test_read_bounded_body_without_limits_reads_fully() -> None:
     assert await read_bounded_body(_request(chunk=b"abc")) == b"abc"
+
+
+def test_no_content_status_has_no_body() -> None:
+    spec = ActionSpec(
+        id="hook.delete",
+        action=_Consume(),
+        track="async",
+        credential="none",
+        surfaces=frozenset({"rest"}),
+        rest=RestBinding(path="/hook", method="DELETE", status=204),
+    )
+    application = AsyncApplication(
+        title="hook",
+        settings=None,
+        container=AsyncContainer(),
+        actions=(AsyncMountedAction(spec=spec, surface="hook"),),
+        surfaces={"hook": AsyncSurface("hook", ())},
+    )
+    app = FastAPI()
+    application.mount_rest(app)
+    response = TestClient(app).delete("/hook")
+    assert response.status_code == 204
+    assert response.content == b""
