@@ -35,6 +35,10 @@ class AccessConfig:
     rate_before_identity: bool = False
     #: Rate applied to anonymous callers / pre-identity checks.
     default_rate: RateLimit | None = None
+    #: Development-only fallback identity, used only when no credential is
+    #: presented at all. It is never a substitute for a bad credential, and the
+    #: scope checks still run against it. Production leaves it ``None``.
+    anonymous_principal: Any = None
 
 
 @dataclass(frozen=True)

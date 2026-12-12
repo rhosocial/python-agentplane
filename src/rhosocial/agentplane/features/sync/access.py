@@ -4,12 +4,15 @@
 
 from __future__ import annotations
 
+import logging
 from typing import Any
 
 from ...context import ActionContext, Outcome
 from ...errors import PermissionDenied, RateLimited, Unauthenticated
 from ...security.base import RateLimit
 from ..base import AccessConfig
+
+logger = logging.getLogger("rhosocial.agentplane")
 
 
 class AccessFeature:
@@ -50,6 +53,13 @@ def check_access(config: AccessConfig, ctx: ActionContext) -> None:
                 if principal is None:
                     raise Unauthenticated("invalid credential")
                 ctx.identity = principal
+            elif config.anonymous_principal is not None:
+                logger.warning(
+                    "no credential presented; acting as the configured anonymous "
+                    "principal %r (development mode)",
+                    config.anonymous_principal.subject,
+                )
+                ctx.identity = config.anonymous_principal
             elif spec.credential == "required":
                 raise Unauthenticated("missing credential")
 
