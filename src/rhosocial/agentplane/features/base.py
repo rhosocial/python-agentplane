@@ -27,6 +27,10 @@ class AccessConfig:
     resolver: Any = None
     #: Track-specific limiter: sync RateLimiter or AsyncRateLimiter.
     limiter: Any = None
+    #: Verify a callback credential (webhook HMAC etc.). The object exposes
+    #: ``verify(*, payload, signature, headers) -> Principal | None``; the async
+    #: track awaits it. The framework never knows the signing scheme.
+    hmac_verifier: Any = None
     #: Apply a coarse client-key limit before resolving identity (DoS guard).
     rate_before_identity: bool = False
     #: Rate applied to anonymous callers / pre-identity checks.

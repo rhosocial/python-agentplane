@@ -124,6 +124,8 @@ def _make_view(application: Application, spec: Any) -> Any:
                 path=request.path,
                 client_key=request.remote_addr or "anonymous",
                 trace_id=request.headers.get("X-Request-ID", ""),
+                raw_body=request.get_data(cache=True),
+                headers=dict(request.headers),
             )
         except AgentplaneError as exc:
             return jsonify(error_payload(exc)), status_for(exc), headers_for(exc)

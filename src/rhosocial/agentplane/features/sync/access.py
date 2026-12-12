@@ -37,7 +37,12 @@ def check_access(config: AccessConfig, ctx: ActionContext) -> None:
             _check_rate(config, ctx, key=client_key, limit=config.default_rate)
 
         if spec.credential != "none" and ctx.identity is None:
-            if ctx.credential:
+            if config.credential == "hmac":
+                principal = _verify_hmac(config, ctx)
+                if principal is None:
+                    raise Unauthenticated("invalid callback signature")
+                ctx.identity = principal
+            elif ctx.credential:
                 resolver = config.resolver
                 if resolver is None:
                     raise Unauthenticated("no resolver configured")
@@ -64,6 +69,19 @@ def check_access(config: AccessConfig, ctx: ActionContext) -> None:
             _check_rate(config, ctx, key=key, limit=limit)
     finally:
         ctx.credential = None
+
+
+def _verify_hmac(config: AccessConfig, ctx: ActionContext) -> Any:
+    verifier = config.hmac_verifier
+    if verifier is None:
+        return None
+    http = ctx.transport.get("http", {})
+    headers = http.get("headers", {})
+    return verifier.verify(
+        payload=http.get("raw_body", b""),
+        signature=headers.get("x-hub-signature-256", ""),
+        headers=headers,
+    )
 
 
 def _check_rate(

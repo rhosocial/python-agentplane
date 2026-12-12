@@ -21,12 +21,20 @@ def build_context(
     path: str,
     client_key: str,
     trace_id: str = "",
+    raw_body: bytes = b"",
+    headers: Mapping[str, str] | None = None,
 ) -> ActionContext:
     input_value: Any = raw
     if spec.input is not None:
         input_value = parse_input(spec.input, raw or {})
     ctx = ActionContext(input=input_value, credential=credential, trace_id=trace_id)
     ctx.transport["name"] = "rest"
-    ctx.transport["http"] = {"method": method, "path": path}
+    ctx.transport["http"] = {
+        "method": method,
+        "path": path,
+        # Callback credentials sign the bytes, so the adapter keeps them.
+        "raw_body": raw_body,
+        "headers": {key.lower(): value for key, value in (headers or {}).items()},
+    }
     ctx.transport["client_key"] = client_key
     return ctx

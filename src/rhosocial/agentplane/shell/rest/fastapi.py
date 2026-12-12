@@ -8,6 +8,7 @@ Never imports ``shell/rest/flask.py`` and never calls a sync Application.
 from __future__ import annotations
 
 import inspect
+import json
 import logging
 from collections.abc import Awaitable, Callable, Mapping
 from typing import Any
@@ -113,7 +114,7 @@ def mount_probes(
 def _make_endpoint(application: AsyncApplication, spec: Any) -> Any:
     async def endpoint(request: Request) -> JSONResponse:
         try:
-            raw = await _raw_input(request)
+            raw, body = await _raw_input(request)
             ctx = build_context(
                 spec,
                 credential=_bearer(request),
@@ -122,6 +123,8 @@ def _make_endpoint(application: AsyncApplication, spec: Any) -> Any:
                 path=request.url.path,
                 client_key=request.client.host if request.client else "anonymous",
                 trace_id=request.headers.get("x-request-id", ""),
+                raw_body=body,
+                headers=dict(request.headers),
             )
         except AgentplaneError as exc:
             return JSONResponse(
@@ -148,18 +151,19 @@ def _make_endpoint(application: AsyncApplication, spec: Any) -> Any:
     return endpoint
 
 
-async def _raw_input(request: Request) -> dict[str, Any]:
+async def _raw_input(request: Request) -> tuple[dict[str, Any], bytes]:
+    body = await request.body()
     raw: dict[str, Any] = {}
     if request.headers.get("content-type", "").split(";")[0].strip() == "application/json":
         try:
-            body = await request.json()
-        except Exception as exc:  # noqa: BLE001 - malformed body is caller input
+            parsed = json.loads(body) if body else None
+        except ValueError as exc:
             raise ValidationError("invalid JSON body") from exc
-        if isinstance(body, dict):
-            raw.update(body)
+        if isinstance(parsed, dict):
+            raw.update(parsed)
     raw.update(request.query_params)
     raw.update(request.path_params)
-    return raw
+    return raw, body
 
 
 def _bearer(request: Request) -> str | None:
