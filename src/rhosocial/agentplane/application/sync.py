@@ -72,10 +72,10 @@ class Application:
 
     # --- shell seams (A0.2/A0.3 implement the bodies) ---------------------
 
-    def mount_rest(self, app: Any) -> None:
+    def mount_rest(self, app: Any, *, probes: bool = True, readiness: Any = None) -> None:
         from ..shell.rest.flask import mount
 
-        mount(self, app)
+        mount(self, app, probes=probes, readiness=readiness)
 
     def mount_cli(self, shell: Any) -> None:
         shell.register(self)

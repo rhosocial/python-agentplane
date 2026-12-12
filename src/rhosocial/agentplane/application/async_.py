@@ -71,10 +71,10 @@ class AsyncApplication:
 
     # --- shell seams (A0.2/A0.3/A1 implement the bodies) ------------------
 
-    def mount_rest(self, app: Any) -> None:
+    def mount_rest(self, app: Any, *, probes: bool = True, readiness: Any = None) -> None:
         from ..shell.rest.fastapi import mount
 
-        mount(self, app)
+        mount(self, app, probes=probes, readiness=readiness)
 
     def mount_mcp(self, server: Any) -> None:
         from ..shell.mcp.async_ import mount

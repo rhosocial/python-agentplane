@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import inspect
 import logging
+from collections.abc import Awaitable, Callable, Mapping
 from typing import Any
 
 from fastapi import FastAPI, Request
@@ -18,7 +19,7 @@ from ...application.async_ import AsyncApplication
 from ...errors import AgentplaneError, ValidationError
 from .context import build_context
 from .errors import error_payload, headers_for, status_for
-from .probes import HEALTH_PATHS, live_payload, ready_payload
+from .probes import HEALTH_PATHS, live_payload, readiness_payload, ready_payload
 from .render import to_payload
 
 logger = logging.getLogger("rhosocial.agentplane.rest.fastapi")
@@ -26,7 +27,13 @@ logger = logging.getLogger("rhosocial.agentplane.rest.fastapi")
 _PING_BUDGET_SECONDS = 2.0
 
 
-def mount(application: AsyncApplication, app: FastAPI, *, probes: bool = True) -> None:
+def mount(
+    application: AsyncApplication,
+    app: FastAPI,
+    *,
+    probes: bool = True,
+    readiness: Callable[[], Awaitable[Mapping[str, Any]]] | None = None,
+) -> None:
     """Register every ActionSpec with a rest binding as a FastAPI route."""
     if not inspect.iscoroutinefunction(getattr(application, "dispatch", None)):
         raise TypeError("FastAPI shell requires an AsyncApplication, got a sync dispatch")
@@ -51,11 +58,21 @@ def mount(application: AsyncApplication, app: FastAPI, *, probes: bool = True) -
             status_code=spec.rest.status,
         )
     if probes:
-        mount_probes(app, application.title, container=application.container)
+        mount_probes(app, application.title, container=application.container, readiness=readiness)
 
 
-def mount_probes(app: FastAPI, title: str, *, container: Any = None) -> None:
-    """Register ``/livez`` (zero I/O) and readiness aliases once."""
+def mount_probes(
+    app: FastAPI,
+    title: str,
+    *,
+    container: Any = None,
+    readiness: Callable[[], Awaitable[Mapping[str, Any]]] | None = None,
+) -> None:
+    """Register ``/livez`` (zero I/O) and readiness aliases once.
+
+    ``readiness`` is the application's own async report. When given it owns the
+    body; the framework only derives the HTTP status.
+    """
     if any(getattr(route, "path", None) == "/livez" for route in app.routes):
         return
 
@@ -66,6 +83,9 @@ def mount_probes(app: FastAPI, title: str, *, container: Any = None) -> None:
         return JSONResponse(live_payload())
 
     async def ready() -> JSONResponse:
+        if readiness is not None:
+            ready_now, body = readiness_payload(await readiness(), service=title)
+            return JSONResponse(body, status_code=200 if ready_now else 503)
         if storage is None:
             return JSONResponse(ready_payload(service=title, schema=schema))
         try:

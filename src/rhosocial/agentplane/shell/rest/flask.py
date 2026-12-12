@@ -10,6 +10,7 @@ from __future__ import annotations
 import inspect
 import logging
 import re
+from collections.abc import Callable, Mapping
 from typing import Any
 
 from flask import Flask, jsonify, request
@@ -19,7 +20,7 @@ from ...application.sync import Application
 from ...errors import AgentplaneError, ValidationError
 from .context import build_context
 from .errors import error_payload, headers_for, status_for
-from .probes import HEALTH_PATHS, live_payload, ready_payload
+from .probes import HEALTH_PATHS, live_payload, readiness_payload, ready_payload
 from .render import to_payload
 
 logger = logging.getLogger("rhosocial.agentplane.rest.flask")
@@ -28,7 +29,13 @@ _PATH_PARAM = re.compile(r"{([a-zA-Z_][a-zA-Z0-9_]*)}")
 _PING_BUDGET_SECONDS = 2.0
 
 
-def mount(application: Application, app: Flask, *, probes: bool = True) -> None:
+def mount(
+    application: Application,
+    app: Flask,
+    *,
+    probes: bool = True,
+    readiness: Callable[[], Mapping[str, Any]] | None = None,
+) -> None:
     """Register every ActionSpec with a rest binding as a Flask URL rule."""
     if inspect.iscoroutinefunction(getattr(application, "dispatch", None)):
         raise TypeError("Flask shell requires a sync Application, got an async dispatch")
@@ -54,11 +61,22 @@ def mount(application: Application, app: Flask, *, probes: bool = True) -> None:
             methods=[method],
         )
     if probes:
-        mount_probes(app, application.title, container=application.container)
+        mount_probes(app, application.title, container=application.container, readiness=readiness)
 
 
-def mount_probes(app: Flask, title: str, *, container: Any = None) -> None:
-    """Register ``/livez`` (zero I/O) and readiness aliases once."""
+def mount_probes(
+    app: Flask,
+    title: str,
+    *,
+    container: Any = None,
+    readiness: Callable[[], Mapping[str, Any]] | None = None,
+) -> None:
+    """Register ``/livez`` (zero I/O) and readiness aliases once.
+
+    ``readiness`` is the application's own report (sync). When given it owns the
+    body; the framework only derives the HTTP status. When absent, readiness is
+    the default "one bounded ping plus the one-shot schema state".
+    """
     existing = {rule.rule for rule in app.url_map.iter_rules()}
     if "/livez" in existing:
         return
@@ -70,6 +88,9 @@ def mount_probes(app: Flask, title: str, *, container: Any = None) -> None:
         return jsonify(live_payload())
 
     def ready() -> ResponseReturnValue:
+        if readiness is not None:
+            ready_now, body = readiness_payload(readiness(), service=title)
+            return jsonify(body), 200 if ready_now else 503
         if storage is None:
             return jsonify(ready_payload(service=title, schema=schema))
         try:

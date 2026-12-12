@@ -10,6 +10,9 @@ not import either shell.
 
 from __future__ import annotations
 
+from collections.abc import Mapping
+from typing import Any
+
 from ...core.build import build_info
 
 HEALTH_PATHS = ("/livez", "/readyz", "/healthz", "/health")
@@ -26,7 +29,7 @@ def ready_payload(
     schema: dict[str, object] | None = None,
     storage: object = "not_configured",
 ) -> dict[str, object]:
-    """Readiness body. ``storage`` is the caller's ping verdict or a label."""
+    """Default readiness body. ``storage`` is the caller's ping verdict or a label."""
     return {
         "status": "ok",
         "service": service,
@@ -34,3 +37,23 @@ def ready_payload(
         "schema": schema,
         "storage": storage,
     }
+
+
+def readiness_payload(
+    report: Mapping[str, Any],
+    *,
+    service: str = "",
+) -> tuple[bool, dict[str, object]]:
+    """Turn an application readiness report into ``(ready, body)``.
+
+    The report owns its vocabulary: ``ready`` decides the HTTP status and is
+    removed from the body, every other key is kept verbatim (e.g. the tracker's
+    ``checks`` and its own ``status``). ``service`` and ``build`` are added only
+    when the report does not already provide them.
+    """
+    ready = bool(report.get("ready", True))
+    body: dict[str, object] = {key: value for key, value in report.items() if key != "ready"}
+    body.setdefault("status", "ok" if ready else "unavailable")
+    body.setdefault("service", service)
+    body.setdefault("build", build_info().as_dict())
+    return ready, body
