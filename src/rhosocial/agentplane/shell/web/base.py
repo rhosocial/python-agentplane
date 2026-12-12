@@ -12,11 +12,17 @@ import json
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
-
-from jinja2 import Environment, FileSystemLoader, select_autoescape
+from typing import Any, Protocol
 
 TEMPLATES_DIR = Path(__file__).resolve().parent / "templates"
+
+
+class _Template(Protocol):
+    def render(self, **context: Any) -> str: ...
+
+
+class _Environment(Protocol):
+    def get_template(self, name: str) -> _Template: ...
 
 
 @dataclass(frozen=True)
@@ -29,8 +35,14 @@ class Page:
     content_type: str = "text/html; charset=utf-8"
 
 
-def environment(templates_dir: Path | None = None) -> Environment:
-    """Jinja environment over the framework templates (autoescaped HTML)."""
+def environment(templates_dir: Path | None = None) -> _Environment:
+    """Jinja environment over the framework templates (autoescaped HTML).
+
+    Jinja2 is imported lazily so that importing the framework never requires
+    the ``web`` extra.
+    """
+    from jinja2 import Environment, FileSystemLoader, select_autoescape
+
     return Environment(
         loader=FileSystemLoader(str(templates_dir or TEMPLATES_DIR)),
         autoescape=select_autoescape(["html"]),
@@ -38,7 +50,7 @@ def environment(templates_dir: Path | None = None) -> Environment:
 
 
 def render_page(
-    env: Environment,
+    env: _Environment,
     template: str,
     *,
     status: int = 200,
