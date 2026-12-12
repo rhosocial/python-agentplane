@@ -42,6 +42,12 @@ dev = [
     "isort",
     "mypy",
 ]
+# Only needed by the REST scenario tests / examples; core stays dependency-free.
+web = [
+    "fastapi",
+    "flask",
+    "httpx",
+]
 
 [project.urls]
 Homepage = "https://github.com/rhosocial/python-agentplane"

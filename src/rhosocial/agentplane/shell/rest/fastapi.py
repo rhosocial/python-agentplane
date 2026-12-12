@@ -1,0 +1,108 @@
+# src/rhosocial/agentplane/shell/rest/fastapi.py
+
+"""FastAPI REST shell (async track).
+
+Never imports ``shell/rest/flask.py`` and never calls a sync Application.
+"""
+
+from __future__ import annotations
+
+import inspect
+import logging
+from typing import Any
+
+from fastapi import FastAPI, Request
+from fastapi.responses import JSONResponse
+
+from ...application.async_ import AsyncApplication
+from ...errors import AgentplaneError, ValidationError
+from .context import build_context
+from .errors import error_payload, headers_for, status_for
+from .render import to_payload
+
+logger = logging.getLogger("rhosocial.agentplane.rest.fastapi")
+
+
+def mount(application: AsyncApplication, app: FastAPI) -> None:
+    """Register every ActionSpec with a rest binding as a FastAPI route."""
+    if not inspect.iscoroutinefunction(getattr(application, "dispatch", None)):
+        raise TypeError("FastAPI shell requires an AsyncApplication, got a sync dispatch")
+
+    seen: dict[tuple[str, str], str] = {}
+    for mounted in application.actions:
+        spec = mounted.spec
+        if "rest" not in spec.surfaces or spec.rest is None:
+            continue
+        key = (spec.rest.path, spec.rest.method)
+        if key in seen:
+            raise ValidationError(
+                f"duplicate REST route {spec.rest.method} {spec.rest.path}",
+                details={"actions": [seen[key], spec.id]},
+            )
+        seen[key] = spec.id
+        app.add_api_route(
+            spec.rest.path,
+            _make_endpoint(application, spec),
+            methods=[spec.rest.method],
+            name=f"agentplane_{spec.id}",
+            status_code=spec.rest.status,
+        )
+
+
+def _make_endpoint(application: AsyncApplication, spec: Any) -> Any:
+    async def endpoint(request: Request) -> JSONResponse:
+        try:
+            raw = await _raw_input(request)
+            ctx = build_context(
+                spec,
+                credential=_bearer(request),
+                raw=raw,
+                method=request.method,
+                path=request.url.path,
+                client_key=request.client.host if request.client else "anonymous",
+                trace_id=request.headers.get("x-request-id", ""),
+            )
+        except AgentplaneError as exc:
+            return JSONResponse(
+                status_code=status_for(exc),
+                content=error_payload(exc),
+                headers=headers_for(exc),
+            )
+        try:
+            result = await application.dispatch(spec.id, ctx)
+        except AgentplaneError as exc:
+            return JSONResponse(
+                status_code=status_for(exc),
+                content=error_payload(exc),
+                headers=headers_for(exc),
+            )
+        except Exception:  # noqa: BLE001 - shell maps unknown failures
+            logger.exception("unhandled action failure: %s", spec.id)
+            return JSONResponse(
+                status_code=500,
+                content=error_payload(RuntimeError("internal")),
+            )
+        return JSONResponse(status_code=spec.rest.status, content=to_payload(result))
+
+    return endpoint
+
+
+async def _raw_input(request: Request) -> dict[str, Any]:
+    raw: dict[str, Any] = {}
+    if request.headers.get("content-type", "").split(";")[0].strip() == "application/json":
+        try:
+            body = await request.json()
+        except Exception as exc:  # noqa: BLE001 - malformed body is caller input
+            raise ValidationError("invalid JSON body") from exc
+        if isinstance(body, dict):
+            raw.update(body)
+    raw.update(request.query_params)
+    raw.update(request.path_params)
+    return raw
+
+
+def _bearer(request: Request) -> str | None:
+    header = request.headers.get("authorization", "")
+    if not header.lower().startswith("bearer "):
+        return None
+    return header[7:].strip() or None

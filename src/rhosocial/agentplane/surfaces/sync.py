@@ -16,6 +16,8 @@ from dataclasses import dataclass
 from typing import Protocol
 
 from ..context import ActionContext, Outcome, outcome_from
+from ..features.base import AccessConfig, AuditConfig, LoggingConfig, TracingConfig
+from ..features.sync import AccessFeature, AuditFeature, LoggingFeature, TracingFeature
 from ..views import V
 
 logger = logging.getLogger("rhosocial.agentplane")
@@ -66,19 +68,51 @@ class Surface:
         return result
 
 
-def rest_surface(*features: Feature, name: str = "rest") -> Surface:
-    """REST admission surface. Feature configs are attached by the App."""
+def rest_surface(
+    *,
+    access: AccessConfig | None = None,
+    logging: LoggingConfig | None = None,
+    tracing: TracingConfig | None = None,
+    audit: AuditConfig | None = None,
+    name: str = "rest",
+) -> Surface:
+    """REST admission surface: tracing -> logging -> audit -> access."""
+    features: list[Feature] = []
+    if tracing is not None:
+        features.append(TracingFeature(tracing))
+    if logging is not None:
+        features.append(LoggingFeature(logging))
+    if audit is not None:
+        features.append(AuditFeature(audit))
+    if access is not None:
+        features.append(AccessFeature(access))
     return Surface(name=name, features=tuple(features))
 
 
-def command_surface(*features: Feature, name: str = "command") -> Surface:
-    """CLI surface: typically logging only."""
+def command_surface(
+    *,
+    logging: LoggingConfig | None = None,
+    audit: AuditConfig | None = None,
+    name: str = "command",
+) -> Surface:
+    """CLI surface: logging/audit only."""
+    features: list[Feature] = []
+    if logging is not None:
+        features.append(LoggingFeature(logging))
+    if audit is not None:
+        features.append(AuditFeature(audit))
     return Surface(name=name, features=tuple(features))
 
 
-def webhook_surface(*features: Feature, name: str = "webhook") -> Surface:
+def webhook_surface(
+    *,
+    access: AccessConfig,
+    logging: LoggingConfig | None = None,
+    audit: AuditConfig | None = None,
+    name: str = "webhook",
+) -> Surface:
     """Webhook is a REST variant; signature checks belong to the adapter."""
-    return Surface(name=name, features=tuple(features))
+    return rest_surface(access=access, logging=logging, audit=audit, name=name)
 
 
 def bare_surface(name: str = "base") -> Surface:

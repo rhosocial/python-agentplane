@@ -33,7 +33,7 @@ Work order (identity line first, per vistart's 2026-11-06 decision):
       see `deploy/keycloak/README.md`)
 - [ ] **A0/A1** — agentplane v0 core (ActionSpec, paired Action/Controller/
       Surface/Application, View, security core, guard primitives) ← *A0.1
-      contract frozen; shells land next*
+      contract frozen; A0.2 Flask + FastAPI REST shells and Features landed*
 - [ ] **U1/U2** — python-user application shape (REST+CLI → Web; app-side plans
       live in the python-user repo)
 - [ ] **A2** — shell/mcp + KeycloakIdentity + provisioning (incl. absorbing the

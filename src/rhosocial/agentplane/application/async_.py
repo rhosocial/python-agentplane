@@ -71,7 +71,9 @@ class AsyncApplication:
     # --- shell seams (A0.2/A0.3/A1 implement the bodies) ------------------
 
     def mount_rest(self, app: Any) -> None:
-        raise NotImplementedError("FastAPI REST shell lands in A0.2")
+        from ..shell.rest.fastapi import mount
+
+        mount(self, app)
 
     def mount_mcp(self, server: Any) -> None:
         raise NotImplementedError("MCP shell lands in A1.1")

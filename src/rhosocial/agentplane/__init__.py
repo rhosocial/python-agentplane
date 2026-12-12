@@ -42,6 +42,7 @@ from .errors import (
     Unauthenticated,
     ValidationError,
 )
+from .features.base import AccessConfig, AuditConfig, AuditSink, LoggingConfig, TracingConfig
 from .inputs import InputModel, parse_input
 from .security.base import Principal, RateLimit, validate_scope
 from .views import Bounded, Result, V, View, bounded, render_view, utcnow
@@ -67,6 +68,18 @@ _LAZY: dict[str, tuple[str, str]] = {
     "MountedAction": ("application.sync", "MountedAction"),
     "AsyncApplication": ("application.async_", "AsyncApplication"),
     "AsyncMountedAction": ("application.async_", "AsyncMountedAction"),
+    "AccessFeature": ("features.sync", "AccessFeature"),
+    "LoggingFeature": ("features.sync", "LoggingFeature"),
+    "TracingFeature": ("features.sync", "TracingFeature"),
+    "AuditFeature": ("features.sync", "AuditFeature"),
+    "AsyncAccessFeature": ("features.async_", "AsyncAccessFeature"),
+    "AsyncLoggingFeature": ("features.async_", "AsyncLoggingFeature"),
+    "AsyncTracingFeature": ("features.async_", "AsyncTracingFeature"),
+    "AsyncAuditFeature": ("features.async_", "AsyncAuditFeature"),
+    "InMemoryUserDirectory": ("security.sync", "InMemoryUserDirectory"),
+    "InMemoryRateLimiter": ("security.sync", "InMemoryRateLimiter"),
+    "AsyncInMemoryUserDirectory": ("security.async_", "AsyncInMemoryUserDirectory"),
+    "AsyncInMemoryRateLimiter": ("security.async_", "AsyncInMemoryRateLimiter"),
 }
 
 
@@ -112,6 +125,11 @@ __all__ = [
     "ValidationError",
     "InputModel",
     "parse_input",
+    "AccessConfig",
+    "AuditConfig",
+    "AuditSink",
+    "LoggingConfig",
+    "TracingConfig",
     "Principal",
     "RateLimit",
     "validate_scope",

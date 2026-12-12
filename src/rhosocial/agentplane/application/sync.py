@@ -72,7 +72,9 @@ class Application:
     # --- shell seams (A0.2/A0.3 implement the bodies) ---------------------
 
     def mount_rest(self, app: Any) -> None:
-        raise NotImplementedError("REST shell lands in A0.2")
+        from ..shell.rest.flask import mount
+
+        mount(self, app)
 
     def mount_cli(self, shell: Any) -> None:
         raise NotImplementedError("CLI shell lands in A0.3")

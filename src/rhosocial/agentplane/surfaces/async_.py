@@ -14,6 +14,13 @@ from dataclasses import dataclass
 from typing import Protocol
 
 from ..context import ActionContext, Outcome, outcome_from
+from ..features.async_ import (
+    AsyncAccessFeature,
+    AsyncAuditFeature,
+    AsyncLoggingFeature,
+    AsyncTracingFeature,
+)
+from ..features.base import AccessConfig, AuditConfig, LoggingConfig, TracingConfig
 from ..views import V
 
 logger = logging.getLogger("rhosocial.agentplane")
@@ -69,13 +76,39 @@ class AsyncSurface:
         return result
 
 
-def arest_surface(*features: AsyncFeature, name: str = "rest") -> AsyncSurface:
-    """Async REST admission surface."""
+def arest_surface(
+    *,
+    access: AccessConfig | None = None,
+    logging: LoggingConfig | None = None,
+    tracing: TracingConfig | None = None,
+    audit: AuditConfig | None = None,
+    name: str = "rest",
+) -> AsyncSurface:
+    """Async REST admission surface: tracing -> logging -> audit -> access."""
+    features: list[AsyncFeature] = []
+    if tracing is not None:
+        features.append(AsyncTracingFeature(tracing))
+    if logging is not None:
+        features.append(AsyncLoggingFeature(logging))
+    if audit is not None:
+        features.append(AsyncAuditFeature(audit))
+    if access is not None:
+        features.append(AsyncAccessFeature(access))
     return AsyncSurface(name=name, features=tuple(features))
 
 
-def acommand_surface(*features: AsyncFeature, name: str = "command") -> AsyncSurface:
-    """Async CLI surface."""
+def acommand_surface(
+    *,
+    logging: LoggingConfig | None = None,
+    audit: AuditConfig | None = None,
+    name: str = "command",
+) -> AsyncSurface:
+    """Async CLI surface: logging/audit only."""
+    features: list[AsyncFeature] = []
+    if logging is not None:
+        features.append(AsyncLoggingFeature(logging))
+    if audit is not None:
+        features.append(AsyncAuditFeature(audit))
     return AsyncSurface(name=name, features=tuple(features))
 
 

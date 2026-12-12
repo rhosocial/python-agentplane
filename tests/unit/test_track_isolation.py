@@ -39,3 +39,19 @@ def test_no_cross_track_bridges() -> None:
         text = path.read_text(encoding="utf-8")
         for token in forbidden:
             assert token not in text, (path, token)
+
+
+def test_rest_adapters_do_not_cross_import() -> None:
+    flask_modules = _imported_modules(PACKAGE / "shell" / "rest" / "flask.py")
+    assert not any("fastapi" in name or "starlette" in name for name in flask_modules)
+    fastapi_modules = _imported_modules(PACKAGE / "shell" / "rest" / "fastapi.py")
+    assert not any("flask" in name for name in fastapi_modules)
+
+
+def test_feature_packages_do_not_cross_import() -> None:
+    for path in (PACKAGE / "features" / "sync").rglob("*.py"):
+        modules = _imported_modules(path)
+        assert not any("features.async_" in name for name in modules), (path, modules)
+    for path in (PACKAGE / "features" / "async_").rglob("*.py"):
+        modules = _imported_modules(path)
+        assert not any("features.sync" in name for name in modules), (path, modules)
