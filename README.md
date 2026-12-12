@@ -35,14 +35,13 @@ Work order (identity line first, per vistart's 2026-11-06 decision):
       see `deploy/keycloak/README.md`)
 - [ ] **A0/A1** — agentplane v0 core (ActionSpec, paired Action/Controller/
       Surface/Application, View, security core, guard primitives, Container and
-      `agentplane-admin`) ← *A0.1–A0.5 and A1.1 landed on `feature/c-layer`*
-- [ ] **A1.2** — Web shell (SSR safety pages, CSRF, delegated action links)
+      `agentplane-admin`) ← *A0.1–A0.5, A1.1 and A1.2 landed on `feature/c-layer`*
+- [ ] **A1.3** — tracker migration onto the framework (the acceptance test)
 - [ ] **U1/U2** — python-user application shape (REST+CLI → Web; app-side plans
       live in the python-user repo)
 - [ ] **A2** — provisioning and Keycloak rollout (the MCP shell and
       `AsyncKeycloakResolver` already landed in A1.1)
-- [ ] tracker migration onto the framework = acceptance test; mcpserver
-      deprecated after an observation period
+- [ ] mcpserver deprecated after an observation period
 
 See `AGENTS.md` and the local working plans.
 

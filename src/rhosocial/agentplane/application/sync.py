@@ -80,8 +80,37 @@ class Application:
     def mount_cli(self, shell: Any) -> None:
         shell.register(self)
 
-    def mount_web(self, app: Any) -> None:
-        raise NotImplementedError("Web shell lands in A1.2")
+    def mount_web(self, app: Any, *, delegated: Any = None, csrf: Any = None) -> None:
+        from ..shell.web.flask import mount
+
+        mount(self, app, delegated=delegated, csrf=csrf)
 
     def mount_mcp(self, server: Any) -> None:
         raise TypeError("MCP is an async-only shell; use AsyncApplication.mount_mcp")
+
+    def forwarder(self, *, surface: str | None = None) -> SurfaceForwarder:
+        """A forwarder for delegated-link targets, dispatching through Surfaces."""
+        return SurfaceForwarder(self, surface=surface)
+
+
+class SurfaceForwarder:
+    """Run a redeemed link's target action through ``Application.dispatch``.
+
+    The target gets a fresh context (new input, no raw credential) that keeps
+    identity, trace id, resources and transport facts, so its own Surface
+    (access, audit, logging) is applied exactly once.
+    """
+
+    def __init__(self, application: Application, *, surface: str | None = None) -> None:
+        self._application = application
+        self._surface = surface
+
+    def forward(self, target: str, ctx: ActionContext, params: Any) -> V:
+        target_ctx = ActionContext(
+            identity=ctx.identity,
+            input=params,
+            trace_id=ctx.trace_id,
+            resources=dict(ctx.resources),
+            transport=dict(ctx.transport),
+        )
+        return self._application.dispatch(target, target_ctx, surface=self._surface)

@@ -81,8 +81,32 @@ class AsyncApplication:
 
         mount(self, server)
 
-    def mount_web(self, app: Any) -> None:
-        raise NotImplementedError("Web shell lands in A1.2")
+    def mount_web(self, app: Any, *, delegated: Any = None, csrf: Any = None) -> None:
+        from ..shell.web.fastapi import mount
+
+        mount(self, app, delegated=delegated, csrf=csrf)
 
     def mount_async_cli(self, shell: Any) -> None:
         shell.register(self)
+
+    def forwarder(self, *, surface: str | None = None) -> AsyncSurfaceForwarder:
+        """A forwarder for delegated-link targets, dispatching through Surfaces."""
+        return AsyncSurfaceForwarder(self, surface=surface)
+
+
+class AsyncSurfaceForwarder:
+    """Async counterpart of ``SurfaceForwarder``; same method name."""
+
+    def __init__(self, application: AsyncApplication, *, surface: str | None = None) -> None:
+        self._application = application
+        self._surface = surface
+
+    async def forward(self, target: str, ctx: ActionContext, params: Any) -> V:
+        target_ctx = ActionContext(
+            identity=ctx.identity,
+            input=params,
+            trace_id=ctx.trace_id,
+            resources=dict(ctx.resources),
+            transport=dict(ctx.transport),
+        )
+        return await self._application.dispatch(target, target_ctx, surface=self._surface)

@@ -1,0 +1,91 @@
+# src/rhosocial/agentplane/shell/web/base.py
+
+"""Shared web primitives: the Page envelope, templates and generic rendering.
+
+Pure data and pure functions only: no Flask/FastAPI import, no await, no
+threads. Adapters convert :class:`Page` into their framework's response.
+"""
+
+from __future__ import annotations
+
+import json
+from collections.abc import Mapping
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+from jinja2 import Environment, FileSystemLoader, select_autoescape
+
+TEMPLATES_DIR = Path(__file__).resolve().parent / "templates"
+
+
+@dataclass(frozen=True)
+class Page:
+    """A fully rendered response: body plus wire facts, no framework types."""
+
+    body: str
+    status: int = 200
+    headers: Mapping[str, str] = field(default_factory=dict)
+    content_type: str = "text/html; charset=utf-8"
+
+
+def environment(templates_dir: Path | None = None) -> Environment:
+    """Jinja environment over the framework templates (autoescaped HTML)."""
+    return Environment(
+        loader=FileSystemLoader(str(templates_dir or TEMPLATES_DIR)),
+        autoescape=select_autoescape(["html"]),
+    )
+
+
+def render_page(
+    env: Environment,
+    template: str,
+    *,
+    status: int = 200,
+    headers: Mapping[str, str] | None = None,
+    **context: Any,
+) -> Page:
+    """Render one template into a Page."""
+    return Page(
+        body=env.get_template(template).render(**context),
+        status=status,
+        headers=dict(headers or {}),
+    )
+
+
+def pretty(value: Any) -> str:
+    """Stable, human-readable rendering of an action result."""
+    try:
+        return json.dumps(value, indent=2, default=str, ensure_ascii=False, sort_keys=True)
+    except TypeError:
+        return str(value)
+
+
+def payload_page(title: str, payload: Any, *, status: int = 200) -> Page:
+    """Generic HTML page for an action result when no template is declared."""
+    body = (
+        '<!doctype html><html lang="en"><head><meta charset="utf-8">'
+        f"<title>{_escape(title)}</title></head><body>"
+        f"<h1>{_escape(title)}</h1><pre>{_escape(pretty(payload))}</pre>"
+        "</body></html>"
+    )
+    return Page(body=body, status=status)
+
+
+def error_page(exc: Any, *, status: int) -> Page:
+    """Generic HTML page for a semantic error."""
+    code = getattr(exc, "code", "internal_error")
+    message = str(exc)
+    body = (
+        '<!doctype html><html lang="en"><head><meta charset="utf-8">'
+        f"<title>{_escape(code)}</title></head><body>"
+        f"<h1>{_escape(code)}</h1><p>{_escape(message)}</p>"
+        "</body></html>"
+    )
+    return Page(body=body, status=status)
+
+
+def _escape(text: object) -> str:
+    from markupsafe import escape
+
+    return str(escape(str(text)))

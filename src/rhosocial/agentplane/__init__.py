@@ -48,6 +48,16 @@ from .errors import (
 from .features.base import AccessConfig, AuditConfig, AuditSink, LoggingConfig, TracingConfig
 from .inputs import InputModel, parse_input
 from .security.base import Principal, RateLimit, validate_scope
+from .security.csrf.base import CsrfConfig
+from .security.delegated.base import (
+    DelegatedIssueInput,
+    DelegatedLink,
+    DelegatedStateInput,
+    Delegation,
+    DelegationResult,
+    UsageEntry,
+)
+from .shell.web.base import Page
 from .views import Bounded, Result, V, View, bounded, render_view, utcnow
 
 __version__ = "0.0.1.dev1"
@@ -99,6 +109,33 @@ _LAZY: dict[str, tuple[str, str]] = {
     "AsyncConnectionSource": ("core.connection.async_", "AsyncConnectionSource"),
     "StorageLifecycle": ("core.lifecycle.sync", "StorageLifecycle"),
     "AsyncStorageLifecycle": ("core.lifecycle.async_", "AsyncStorageLifecycle"),
+    "CsrfFeature": ("security.csrf.sync", "CsrfFeature"),
+    "AsyncCsrfFeature": ("security.csrf.async_", "AsyncCsrfFeature"),
+    "DelegatedPages": ("shell.web.pages.sync", "DelegatedPages"),
+    "AsyncDelegatedPages": ("shell.web.pages.async_", "AsyncDelegatedPages"),
+    "InMemoryDelegatedLinkStore": (
+        "security.delegated.store.sync",
+        "InMemoryDelegatedLinkStore",
+    ),
+    "AsyncInMemoryDelegatedLinkStore": (
+        "security.delegated.store.async_",
+        "AsyncInMemoryDelegatedLinkStore",
+    ),
+    "DelegatedLinkRestService": (
+        "security.delegated.client.sync",
+        "DelegatedLinkRestService",
+    ),
+    "AsyncDelegatedLinkRestService": (
+        "security.delegated.client.async_",
+        "AsyncDelegatedLinkRestService",
+    ),
+    "delegated_link_specs": ("security.delegated.actions.sync", "delegated_link_specs"),
+    "async_delegated_link_specs": (
+        "security.delegated.actions.async_",
+        "async_delegated_link_specs",
+    ),
+    "SurfaceForwarder": ("application.sync", "SurfaceForwarder"),
+    "AsyncSurfaceForwarder": ("application.async_", "AsyncSurfaceForwarder"),
 }
 
 
@@ -155,6 +192,14 @@ __all__ = [
     "AuditSink",
     "LoggingConfig",
     "TracingConfig",
+    "CsrfConfig",
+    "DelegatedIssueInput",
+    "DelegatedLink",
+    "DelegatedStateInput",
+    "Delegation",
+    "DelegationResult",
+    "UsageEntry",
+    "Page",
     "Principal",
     "RateLimit",
     "validate_scope",
