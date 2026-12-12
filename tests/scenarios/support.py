@@ -4,6 +4,7 @@ from __future__ import annotations
 from rhosocial.agentplane import (
     AccessConfig,
     ActionSpec,
+    CliBinding,
     LoggingConfig,
     Principal,
     RateLimit,
@@ -101,6 +102,7 @@ def _specs(action_cls, track: str) -> tuple[ActionSpec, ...]:
             track=track,
             scopes=frozenset({READ}),
             rest=RestBinding(path="/data/read", method="POST"),
+            cli=CliBinding(command=("read",), help="read data"),
         ),
         ActionSpec(
             id="admin",
@@ -108,6 +110,7 @@ def _specs(action_cls, track: str) -> tuple[ActionSpec, ...]:
             track=track,
             scopes=frozenset({ADMIN}),
             rest=RestBinding(path="/data/admin", method="POST"),
+            cli=CliBinding(command=("admin",), help="admin action"),
         ),
         ActionSpec(
             id="strict",
@@ -116,6 +119,7 @@ def _specs(action_cls, track: str) -> tuple[ActionSpec, ...]:
             input=StrictInput,
             scopes=frozenset({READ}),
             rest=RestBinding(path="/data/strict", method="POST"),
+            cli=CliBinding(command=("strict",), help="strict input"),
         ),
         ActionSpec(
             id="item",

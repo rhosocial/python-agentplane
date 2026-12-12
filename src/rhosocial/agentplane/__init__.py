@@ -68,6 +68,8 @@ _LAZY: dict[str, tuple[str, str]] = {
     "MountedAction": ("application.sync", "MountedAction"),
     "AsyncApplication": ("application.async_", "AsyncApplication"),
     "AsyncMountedAction": ("application.async_", "AsyncMountedAction"),
+    "CliShell": ("shell.cli.sync", "CliShell"),
+    "AsyncCliShell": ("shell.cli.async_", "AsyncCliShell"),
     "AccessFeature": ("features.sync", "AccessFeature"),
     "LoggingFeature": ("features.sync", "LoggingFeature"),
     "TracingFeature": ("features.sync", "TracingFeature"),

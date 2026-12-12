@@ -77,7 +77,7 @@ class Application:
         mount(self, app)
 
     def mount_cli(self, shell: Any) -> None:
-        raise NotImplementedError("CLI shell lands in A0.3")
+        shell.register(self)
 
     def mount_web(self, app: Any) -> None:
         raise NotImplementedError("Web shell lands in A1.2")

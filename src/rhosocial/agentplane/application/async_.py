@@ -82,4 +82,4 @@ class AsyncApplication:
         raise NotImplementedError("Web shell lands in A1.2")
 
     def mount_async_cli(self, shell: Any) -> None:
-        raise NotImplementedError("async CLI shell lands in A0.3")
+        shell.register(self)

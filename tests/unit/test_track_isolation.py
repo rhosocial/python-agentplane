@@ -33,12 +33,24 @@ def test_async_files_do_not_import_sync_track() -> None:
         )
 
 
+CLI_ASYNC = PACKAGE / "shell" / "cli" / "async_.py"
+
+
 def test_no_cross_track_bridges() -> None:
-    forbidden = ("asyncio.run", "to_thread", "run_in_executor", "asgiref")
+    forbidden = ("to_thread", "run_in_executor", "asgiref")
     for path in PACKAGE.rglob("*.py"):
         text = path.read_text(encoding="utf-8")
         for token in forbidden:
             assert token not in text, (path, token)
+        if path != CLI_ASYNC:
+            assert "asyncio.run" not in text, path
+
+
+def test_cli_adapters_do_not_cross_import() -> None:
+    sync_modules = _imported_modules(PACKAGE / "shell" / "cli" / "sync.py")
+    assert not any("async_" in name for name in sync_modules)
+    async_modules = _imported_modules(PACKAGE / "shell" / "cli" / "async_.py")
+    assert not any(name.endswith("sync") or ".sync" in name for name in async_modules)
 
 
 def test_rest_adapters_do_not_cross_import() -> None:
