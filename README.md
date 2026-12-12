@@ -33,7 +33,7 @@ Work order (identity line first, per vistart's 2026-11-06 decision):
       see `deploy/keycloak/README.md`)
 - [ ] **A0/A1** — agentplane v0 core (ActionSpec, paired Action/Controller/
       Surface/Application, View, security core, guard primitives) ← *A0.1
-      contract frozen; A0.2 REST, A0.3 CLI, A0.4 guard/probes landed*
+      contract frozen; A0.2 REST, A0.3 CLI, A0.4 guard/probes, A1.1 MCP landed*
 - [ ] **U1/U2** — python-user application shape (REST+CLI → Web; app-side plans
       live in the python-user repo)
 - [ ] **A2** — shell/mcp + KeycloakIdentity + provisioning (incl. absorbing the
@@ -57,7 +57,7 @@ is a standalone `Action` / `AsyncAction` object (`run(ctx) -> V`) declared by an
 admission and `observe` for outcome; they are attached at mount time, not on the
 Controller, and the same path handles user Bearer tokens and webhook HMAC. Sync
 and async tracks are peers that never import or bridge into each other: Flask /
-sync CLI mount a sync `Application`, FastAPI / FastMCP / async CLI mount an
+sync CLI mount a sync `Application`, FastAPI / MCP SDK / async CLI mount an
 async `AsyncApplication`. HTTP servers / routing are left to FastAPI, Flask, etc.
 (with uvicorn or gunicorn); request validation is optional via the protocol-neutral
 `Input` contract, with a `[pydantic]` extra as the default implementation. Application

@@ -48,6 +48,12 @@ web = [
     "flask",
     "httpx",
 ]
+# MCP shell (official SDK v2) + Keycloak resource-server verification.
+mcp = [
+    "mcp>=2.3,<3",
+    "pyjwt[crypto]>=2.10.1",
+    "httpx>=0.27",
+]
 
 [project.urls]
 Homepage = "https://github.com/rhosocial/python-agentplane"

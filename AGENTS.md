@@ -217,8 +217,9 @@ Yii2 `yiiframework.com/doc/guide/2.0/en/{structure-controllers,security-authoriz
 - **互不引入**：同步模块不得 import 异步模块，反之亦然；不得用 `asyncio.run`、
   `to_thread`、`run_in_executor`、`asgiref` 互相桥接。共享只允许纯数据/纯 CPU 的中性
   模块（`ActionSpec`、Config、错误、V、`ActionContext`）。
-- **不混轨**：Flask / 同步 CLI 只 mount 同步 Application；FastAPI / FastMCP / 异步 CLI
-  只 mount 异步 Application。一个应用可以只实现一条轨。
+- **不混轨**：Flask / 同步 CLI 只 mount 同步 Application；FastAPI / 官方 `mcp`
+  SDK v2 `MCPServer` / 异步 CLI 只 mount 异步 Application。一个应用可以只实现
+  一条轨。
 - **Controller 全局常驻（单例）**：由 Container 持有；因无状态要求可跨请求复用。guard
   静态检查：Controller / Action / Feature 不得有可变实例属性，动作执行中不得给 `self`
   赋值；请求态一律进 `ActionContext` / contextvars。若 guard 无法可靠检查，退回每请求
@@ -270,6 +271,12 @@ mcpserver 冻结最后 1.0 版本、只收 bugfix、置顶弃用指引。
 `idp-adoption-keycloak.md` §3 —— 它先于框架代码存在，是 `security/` 的输入。
 `FixedTokenIdentity`（v0）与将来 `KeycloakIdentity` 同实现一个
 `IdentityProvider` 接口，切换不触碰四端。
+
+MCP 内核用**官方 `mcp` SDK v2 的 `MCPServer`**（`mcp.server.mcpserver`），
+不用独立 FastMCP 4：后者要求 Python 3.11+，且其 server extra 引入第二套
+JOSE（`joserfc`）。JWKS 校验用 **PyJWT + `pyjwt[crypto]`**；异步轨走
+`AsyncJwksCache`（TTL clamp、`kid` miss 单次 refresh、single-flight），
+同步轨可用 `PyJWKClient`。两条轨互不 import。
 
 ## 代码规范
 

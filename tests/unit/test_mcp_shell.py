@@ -1,0 +1,146 @@
+# tests/unit/test_mcp_shell.py
+from __future__ import annotations
+
+import pytest
+from mcp.server.mcpserver import MCPServer
+from mcp.server.mcpserver.exceptions import ToolError
+
+from rhosocial.agentplane import (
+    ActionSpec,
+    McpBinding,
+    ValidationError,
+)
+from rhosocial.agentplane.action.async_ import AsyncAction
+from rhosocial.agentplane.application.async_ import AsyncApplication, AsyncMountedAction
+from rhosocial.agentplane.surfaces.async_ import abare_surface
+
+
+class _EchoInput:
+    def __init__(self, value: str) -> None:
+        self.value = value
+
+    @classmethod
+    def from_protocol_data(cls, raw: dict) -> _EchoInput:
+        if "v" not in raw:
+            raise ValidationError("v is required")
+        return cls(str(raw["v"]))
+
+    @classmethod
+    def protocol_schema(cls) -> dict:
+        return {
+            "type": "object",
+            "required": ["v"],
+            "properties": {"v": {"type": "string", "description": "value"}},
+        }
+
+
+class _Echo(AsyncAction):
+    async def run(self, ctx):
+        return {"v": ctx.input.value}
+
+
+class _SensitiveInput:
+    @classmethod
+    def from_protocol_data(cls, raw: dict):
+        return raw
+
+    @classmethod
+    def protocol_schema(cls) -> dict:
+        return {
+            "type": "object",
+            "required": ["secret"],
+            "properties": {"secret": {"type": "string"}},
+        }
+
+
+def _spec(*, tool: str = "echo", sensitive: frozenset[str] = frozenset()) -> ActionSpec:
+    return ActionSpec(
+        id="echo",
+        action=_Echo(),
+        track="async",
+        input=_EchoInput,
+        credential="none",
+        surfaces=frozenset({"mcp"}),
+        mcp=McpBinding(tool=tool, read_only_hint=True, sensitive_fields=sensitive),
+    )
+
+
+def _app(spec: ActionSpec) -> AsyncApplication:
+    return AsyncApplication(
+        title="test",
+        settings=None,
+        container=object(),
+        actions=(AsyncMountedAction(spec=spec, surface="mcp"),),
+        surfaces={"mcp": abare_surface("mcp")},
+    )
+
+
+async def test_tool_is_registered_with_protocol_schema() -> None:
+    server = MCPServer("test")
+    _app(_spec()).mount_mcp(server)
+    tool = server._tool_manager.get_tool("echo")
+    assert tool is not None
+    assert tool.parameters["properties"]["v"]["type"] == "string"
+    assert tool.parameters["required"] == ["v"]
+    assert tool.annotations is not None
+    assert tool.annotations.read_only_hint is True
+
+
+async def test_tool_calls_through_action() -> None:
+    server = MCPServer("test")
+    _app(_spec()).mount_mcp(server)
+    tool = server._tool_manager.get_tool("echo")
+    assert tool is not None
+    assert await tool.fn(v="x") == {"v": "x"}
+
+
+async def test_missing_input_maps_to_tool_error() -> None:
+    server = MCPServer("test")
+    _app(_spec()).mount_mcp(server)
+    tool = server._tool_manager.get_tool("echo")
+    assert tool is not None
+    with pytest.raises(ToolError) as caught:
+        await tool.fn()
+    assert "validation_error" in str(caught.value)
+
+
+def test_sensitive_required_field_is_refused() -> None:
+    server = MCPServer("test")
+    spec = ActionSpec(
+        id="secret",
+        action=_Echo(),
+        track="async",
+        input=_SensitiveInput,
+        credential="none",
+        surfaces=frozenset({"mcp"}),
+        mcp=McpBinding(tool="secret", sensitive_fields=frozenset({"secret"})),
+    )
+    with pytest.raises(ValidationError):
+        _app(spec).mount_mcp(server)
+
+
+def test_duplicate_tool_names_are_refused() -> None:
+    server = MCPServer("test")
+    spec = _spec()
+    app = AsyncApplication(
+        title="test",
+        settings=None,
+        container=object(),
+        actions=(
+            AsyncMountedAction(spec=spec, surface="mcp"),
+            AsyncMountedAction(
+                spec=ActionSpec(
+                    id="other",
+                    action=_Echo(),
+                    track="async",
+                    credential="none",
+                    surfaces=frozenset({"mcp"}),
+                    mcp=McpBinding(tool="echo"),
+                ),
+                surface="mcp",
+            ),
+        ),
+        surfaces={"mcp": abare_surface("mcp")},
+    )
+    with pytest.raises(ValidationError):
+        app.mount_mcp(server)

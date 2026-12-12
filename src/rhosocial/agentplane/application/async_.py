@@ -76,7 +76,9 @@ class AsyncApplication:
         mount(self, app)
 
     def mount_mcp(self, server: Any) -> None:
-        raise NotImplementedError("MCP shell lands in A1.1")
+        from ..shell.mcp.async_ import mount
+
+        mount(self, server)
 
     def mount_web(self, app: Any) -> None:
         raise NotImplementedError("Web shell lands in A1.2")
