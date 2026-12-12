@@ -49,7 +49,7 @@ from .errors import (
     ValidationError,
 )
 from .features.base import AccessConfig, AuditConfig, AuditSink, LoggingConfig, TracingConfig
-from .inputs import InputModel, parse_input
+from .inputs import FieldSpec, InputModel, mapping_input, parse_input
 from .security.base import Principal, RateLimit, validate_scope
 from .security.csrf.base import CsrfConfig
 from .security.delegated.base import (
@@ -192,6 +192,8 @@ __all__ = [
     "Unauthenticated",
     "ValidationError",
     "InputModel",
+    "FieldSpec",
+    "mapping_input",
     "parse_input",
     "AccessConfig",
     "AuditConfig",

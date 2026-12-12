@@ -5,14 +5,20 @@
 Core defines only a typing.Protocol, so the framework stays dependency-free.
 Validation is an application choice; the ``[pydantic]`` extra provides a default
 implementation whose ``protocol_schema`` can feed REST/MCP/CLI/form generation.
+:func:`mapping_input` is the stdlib alternative: a small field table becomes an
+``InputModel`` with type coercion and a JSON schema.
 """
 
 from __future__ import annotations
 
-from collections.abc import Mapping
-from typing import Any, Protocol, TypeVar
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
+from typing import Any, Literal, Protocol, TypeVar, cast
 
 InputT = TypeVar("InputT", bound="InputModel")
+
+FieldType = Literal["string", "integer", "number", "boolean", "object", "array"]
+_FIELD_TYPES = frozenset({"string", "integer", "number", "boolean", "object", "array"})
 
 
 class InputModel(Protocol):
@@ -23,6 +29,135 @@ class InputModel(Protocol):
 
     @classmethod
     def protocol_schema(cls) -> dict[str, Any]: ...
+
+
+@dataclass(frozen=True)
+class FieldSpec:
+    """One field of a :func:`mapping_input` model."""
+
+    name: str
+    type: FieldType = "string"
+    required: bool = False
+    default: Any = None
+    description: str = ""
+
+    def __post_init__(self) -> None:
+        if not self.name.isidentifier():
+            raise ValueError(f"field name {self.name!r} is not an identifier")
+        if self.type not in _FIELD_TYPES:
+            raise ValueError(f"field {self.name!r} has unknown type {self.type!r}")
+        if self.required and self.default is not None:
+            raise ValueError(f"required field {self.name!r} cannot have a default")
+
+
+def _coerce(spec: FieldSpec, value: Any) -> Any:
+    if spec.type == "string":
+        return str(value)
+    if spec.type == "integer":
+        if isinstance(value, bool):
+            raise ValueError("bool is not an integer")
+        return int(value)
+    if spec.type == "number":
+        if isinstance(value, bool):
+            raise ValueError("bool is not a number")
+        return float(value)
+    if spec.type == "boolean":
+        if isinstance(value, bool):
+            return value
+        if isinstance(value, str):
+            return value.strip().lower() in {"1", "true", "yes", "on"}
+        raise ValueError("not a boolean")
+    if spec.type == "object":
+        if not isinstance(value, Mapping):
+            raise ValueError("not an object")
+        return dict(value)
+    if spec.type == "array":
+        if not isinstance(value, (list, tuple)):
+            raise ValueError("not an array")
+        return list(value)
+    raise ValueError(f"unknown type {spec.type!r}")
+
+
+class _MappingInput:
+    """Base of the generated models: a field table plus typed accessors."""
+
+    _fields: tuple[FieldSpec, ...] = ()
+
+    def __init__(self, **values: Any) -> None:
+        for spec in self._fields:
+            setattr(self, spec.name, values.get(spec.name, spec.default))
+
+    def __repr__(self) -> str:
+        shown = ", ".join(f"{spec.name}={getattr(self, spec.name)!r}" for spec in self._fields)
+        return f"{type(self).__name__}({shown})"
+
+    @classmethod
+    def from_protocol_data(cls, raw: Mapping[str, Any]) -> _MappingInput:
+        from .errors import ValidationError
+
+        known = {spec.name for spec in cls._fields}
+        unknown = set(raw) - known
+        if unknown:
+            raise ValidationError(
+                f"unknown fields: {sorted(unknown)}",
+                details={"fields": sorted(unknown)},
+            )
+        values: dict[str, Any] = {}
+        for spec in cls._fields:
+            value = raw.get(spec.name)
+            if value is None:
+                if spec.required:
+                    raise ValidationError(
+                        f"{spec.name} is required",
+                        details={"field": spec.name},
+                    )
+                values[spec.name] = spec.default
+                continue
+            try:
+                values[spec.name] = _coerce(spec, value)
+            except (TypeError, ValueError) as exc:
+                raise ValidationError(
+                    f"{spec.name} must be a {spec.type}",
+                    details={"field": spec.name, "type": spec.type},
+                ) from exc
+        return cls(**values)
+
+    @classmethod
+    def protocol_schema(cls) -> dict[str, Any]:
+        properties: dict[str, Any] = {}
+        required: list[str] = []
+        for spec in cls._fields:
+            prop: dict[str, Any] = {"type": spec.type}
+            if spec.description:
+                prop["description"] = spec.description
+            if not spec.required and spec.default is not None:
+                prop["default"] = spec.default
+            properties[spec.name] = prop
+            if spec.required:
+                required.append(spec.name)
+        schema: dict[str, Any] = {"type": "object", "properties": properties}
+        if required:
+            schema["required"] = required
+        return schema
+
+
+def mapping_input(class_name: str, fields: Sequence[FieldSpec]) -> type[InputModel]:
+    """Build a stdlib ``InputModel`` from a field table.
+
+    The generated class validates required fields, rejects unknown ones,
+    coerces the six JSON scalar/container types and renders ``protocol_schema``
+    for MCP/REST/CLI generation. It is deliberately strict but shallow: nested
+    validation belongs to the ``[pydantic]`` extra or the application.
+    """
+    names = [spec.name for spec in fields]
+    if len(set(names)) != len(names):
+        raise ValueError(f"{class_name} declares duplicate fields")
+    generated = type(
+        class_name,
+        (_MappingInput,),
+        {"_fields": tuple(fields), "__slots__": tuple(names)},
+    )
+    return cast(type[InputModel], generated)
 
 
 def parse_input(model: type[InputT] | None, raw: Mapping[str, Any] | None) -> InputT | None:
