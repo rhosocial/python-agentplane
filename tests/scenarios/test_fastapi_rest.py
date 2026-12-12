@@ -11,6 +11,7 @@ from .contract import (
     assert_input_validation,
     assert_logging,
     assert_path_param,
+    assert_probes,
     assert_rate_limit,
     assert_unknown_path,
 )
@@ -42,6 +43,10 @@ def test_path_param(client: RestClient) -> None:
 
 def test_unknown_path(client: RestClient) -> None:
     assert_unknown_path(client)
+
+
+def test_probes(client: RestClient) -> None:
+    assert_probes(client)
 
 
 def test_logging(caplog, client: RestClient) -> None:

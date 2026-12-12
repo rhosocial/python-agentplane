@@ -19,6 +19,7 @@ from ...application.sync import Application
 from ...errors import AgentplaneError, ValidationError
 from .context import build_context
 from .errors import error_payload, headers_for, status_for
+from .probes import HEALTH_PATHS, live_payload, ready_payload
 from .render import to_payload
 
 logger = logging.getLogger("rhosocial.agentplane.rest.flask")
@@ -26,7 +27,7 @@ logger = logging.getLogger("rhosocial.agentplane.rest.flask")
 _PATH_PARAM = re.compile(r"{([a-zA-Z_][a-zA-Z0-9_]*)}")
 
 
-def mount(application: Application, app: Flask) -> None:
+def mount(application: Application, app: Flask, *, probes: bool = True) -> None:
     """Register every ActionSpec with a rest binding as a Flask URL rule."""
     if inspect.iscoroutinefunction(getattr(application, "dispatch", None)):
         raise TypeError("Flask shell requires a sync Application, got an async dispatch")
@@ -51,6 +52,26 @@ def mount(application: Application, app: Flask) -> None:
             view_func=_make_view(application, spec),
             methods=[method],
         )
+    if probes:
+        mount_probes(app, application.title)
+
+
+def mount_probes(app: Flask, title: str) -> None:
+    """Register ``/livez`` (zero I/O) and readiness aliases once."""
+    existing = {rule.rule for rule in app.url_map.iter_rules()}
+    if "/livez" in existing:
+        return
+
+    def live() -> ResponseReturnValue:
+        return jsonify(live_payload())
+
+    def ready() -> ResponseReturnValue:
+        return jsonify(ready_payload(service=title))
+
+    app.add_url_rule("/livez", endpoint="agentplane_probe_livez", view_func=live, methods=["GET"])
+    for path in HEALTH_PATHS[1:]:
+        endpoint = "agentplane_probe_" + path.strip("/").replace("/", "_")
+        app.add_url_rule(path, endpoint=endpoint, view_func=ready, methods=["GET"])
 
 
 def _flask_rule(path: str) -> str:

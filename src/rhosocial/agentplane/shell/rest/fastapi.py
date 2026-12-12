@@ -18,12 +18,13 @@ from ...application.async_ import AsyncApplication
 from ...errors import AgentplaneError, ValidationError
 from .context import build_context
 from .errors import error_payload, headers_for, status_for
+from .probes import HEALTH_PATHS, live_payload, ready_payload
 from .render import to_payload
 
 logger = logging.getLogger("rhosocial.agentplane.rest.fastapi")
 
 
-def mount(application: AsyncApplication, app: FastAPI) -> None:
+def mount(application: AsyncApplication, app: FastAPI, *, probes: bool = True) -> None:
     """Register every ActionSpec with a rest binding as a FastAPI route."""
     if not inspect.iscoroutinefunction(getattr(application, "dispatch", None)):
         raise TypeError("FastAPI shell requires an AsyncApplication, got a sync dispatch")
@@ -46,6 +47,32 @@ def mount(application: AsyncApplication, app: FastAPI) -> None:
             methods=[spec.rest.method],
             name=f"agentplane_{spec.id}",
             status_code=spec.rest.status,
+        )
+    if probes:
+        mount_probes(app, application.title)
+
+
+def mount_probes(app: FastAPI, title: str) -> None:
+    """Register ``/livez`` (zero I/O) and readiness aliases once."""
+    if any(getattr(route, "path", None) == "/livez" for route in app.routes):
+        return
+
+    async def live() -> JSONResponse:
+        return JSONResponse(live_payload())
+
+    async def ready() -> JSONResponse:
+        return JSONResponse(ready_payload(service=title))
+
+    app.add_api_route(
+        "/livez", live, methods=["GET"], include_in_schema=False, name="agentplane_probe_livez"
+    )
+    for path in HEALTH_PATHS[1:]:
+        app.add_api_route(
+            path,
+            ready,
+            methods=["GET"],
+            include_in_schema=False,
+            name="agentplane_probe_" + path.strip("/").replace("/", "_"),
         )
 
 

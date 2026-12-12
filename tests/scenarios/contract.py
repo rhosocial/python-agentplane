@@ -66,6 +66,20 @@ def assert_unknown_path(client: RestClient) -> None:
     assert client.get("/nope").status_code == 404
 
 
+def assert_probes(client: RestClient) -> None:
+    live = client.get("/livez")
+    assert live.status_code == 200
+    assert live.json()["status"] == "ok"
+    assert "build" in live.json()
+
+    ready = client.get("/readyz")
+    assert ready.status_code == 200
+    assert ready.json()["status"] == "ok"
+    assert ready.json()["service"]
+
+    assert client.get("/health").status_code == 200
+
+
 def assert_logging(caplog, client: RestClient) -> None:
     caplog.set_level(logging.INFO, logger="rhosocial.agentplane")
 

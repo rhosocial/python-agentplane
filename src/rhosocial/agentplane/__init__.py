@@ -31,6 +31,8 @@ from .actions import (
     WebBinding,
 )
 from .context import ActionContext, Outcome, outcome_from
+from .core.build import BuildInfo, build_info
+from .core.settings import load_dotenv, settings_from_env
 from .errors import (
     AgentplaneError,
     DuplicateObject,
@@ -116,6 +118,10 @@ __all__ = [
     "ActionContext",
     "Outcome",
     "outcome_from",
+    "BuildInfo",
+    "build_info",
+    "load_dotenv",
+    "settings_from_env",
     "AgentplaneError",
     "DuplicateObject",
     "NotFound",

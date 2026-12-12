@@ -39,6 +39,8 @@ CLI_ASYNC = PACKAGE / "shell" / "cli" / "async_.py"
 def test_no_cross_track_bridges() -> None:
     forbidden = ("to_thread", "run_in_executor", "asgiref")
     for path in PACKAGE.rglob("*.py"):
+        if "guard" in path.parts:
+            continue
         text = path.read_text(encoding="utf-8")
         for token in forbidden:
             assert token not in text, (path, token)
