@@ -1,10 +1,126 @@
 # src/rhosocial/agentplane/__init__.py
 
-"""Framework for the Agent Data Plane family.
+"""rhosocial-agentplane: the Service-MVC-App framework for Agent Data Plane.
 
-Placeholder package while planning: the framework API is harvested from real
-service instances (see README). No code ships until the extraction trigger
-fires (email-tracker's mirrored cross-section converging).
+The top-level namespace deliberately exports **track-neutral** objects only.
+Sync/async classes are loaded lazily by name so that importing one track never
+imports the other:
+
+    from rhosocial.agentplane import Controller          # sync module only
+    from rhosocial.agentplane import AsyncController     # async module only
+
+For explicit, tree-shakeable imports use the submodules directly:
+``rhosocial.agentplane.controller.sync`` / ``...async_``.
 """
 
-__all__ = []
+from __future__ import annotations
+
+from importlib import import_module
+from typing import Any
+
+from .actions import (
+    ActionId,
+    ActionRef,
+    ActionSpec,
+    CliBinding,
+    CredentialMode,
+    Effect,
+    McpBinding,
+    RestBinding,
+    Track,
+    WebBinding,
+)
+from .context import ActionContext, Outcome, outcome_from
+from .errors import (
+    AgentplaneError,
+    DuplicateObject,
+    NotFound,
+    PermissionDenied,
+    RateLimited,
+    StateConflict,
+    StorageUnavailable,
+    Unauthenticated,
+    ValidationError,
+)
+from .inputs import InputModel, parse_input
+from .security.base import Principal, RateLimit, validate_scope
+from .views import Bounded, Result, V, View, bounded, render_view, utcnow
+
+__version__ = "0.0.1.dev1"
+
+#: Track-specific names, loaded on first attribute access.
+_LAZY: dict[str, tuple[str, str]] = {
+    "Action": ("action.sync", "Action"),
+    "AsyncAction": ("action.async_", "AsyncAction"),
+    "Controller": ("controller.sync", "Controller"),
+    "AsyncController": ("controller.async_", "AsyncController"),
+    "Surface": ("surfaces.sync", "Surface"),
+    "AsyncSurface": ("surfaces.async_", "AsyncSurface"),
+    "rest_surface": ("surfaces.sync", "rest_surface"),
+    "command_surface": ("surfaces.sync", "command_surface"),
+    "webhook_surface": ("surfaces.sync", "webhook_surface"),
+    "bare_surface": ("surfaces.sync", "bare_surface"),
+    "arest_surface": ("surfaces.async_", "arest_surface"),
+    "acommand_surface": ("surfaces.async_", "acommand_surface"),
+    "abare_surface": ("surfaces.async_", "abare_surface"),
+    "Application": ("application.sync", "Application"),
+    "MountedAction": ("application.sync", "MountedAction"),
+    "AsyncApplication": ("application.async_", "AsyncApplication"),
+    "AsyncMountedAction": ("application.async_", "AsyncMountedAction"),
+}
+
+
+def __getattr__(name: str) -> Any:
+    target = _LAZY.get(name)
+    if target is None:
+        raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+    module_name, attr_name = target
+    module = import_module(f".{module_name}", __name__)
+    value = getattr(module, attr_name)
+    globals()[name] = value
+    return value
+
+
+def __dir__() -> list[str]:
+    return sorted({*globals(), *_LAZY})
+
+
+# Neutral exports only: ``from rhosocial.agentplane import *`` must not load
+# either track. Track classes are available by explicit name.
+__all__ = [
+    "ActionId",
+    "ActionRef",
+    "ActionSpec",
+    "CliBinding",
+    "CredentialMode",
+    "Effect",
+    "McpBinding",
+    "RestBinding",
+    "Track",
+    "WebBinding",
+    "ActionContext",
+    "Outcome",
+    "outcome_from",
+    "AgentplaneError",
+    "DuplicateObject",
+    "NotFound",
+    "PermissionDenied",
+    "RateLimited",
+    "StateConflict",
+    "StorageUnavailable",
+    "Unauthenticated",
+    "ValidationError",
+    "InputModel",
+    "parse_input",
+    "Principal",
+    "RateLimit",
+    "validate_scope",
+    "Bounded",
+    "Result",
+    "V",
+    "View",
+    "bounded",
+    "render_view",
+    "utcnow",
+    "__version__",
+]

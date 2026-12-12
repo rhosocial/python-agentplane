@@ -75,9 +75,10 @@ App
   依赖了 Service 内部的派生 / 混入细节）。可独立测试（用测试存储或 fake），
   不要求"无 DB"。
 - `Controller`：一组 **Action**（动作）的宿主 + 一组 **Feature**（功能类）的实例列表。
-  - **Action** = 一个用例：调 Service、**直接读写模式层 M**、装配 V；签名统一为
-    `(ctx: ActionContext) -> V`，可以是 `action_xxx()` 方法或独立 callable 类。若某 Action
+  - **Action** = 一个用例：调 Service、**直接读写模式层 M**、装配 V；它是一个独立的
+    `Action` / `AsyncAction` 对象，签名统一为 `run(ctx: ActionContext) -> V`。若某 Action
     只是透传 Service 单调用（无编排/写模式层 M），则它没有价值，让 adapter 直连 Service。
+    **不存在 `action_xxx()` 方法约定**：动作只由 `ActionSpec` 声明。
   - **Feature** = 一个可挂载的横切功能（access / logging / idempotency / audit…），以
     `FeatureClass(ConfigClass(...))` 实例形式列在 Controller 上，所有 Action 共享；
     按列表顺序包裹 Action 执行。详见"Controller：Actions + Features"。
@@ -181,9 +182,10 @@ standalone Action 类 / `actions()` 映射）。这些印证了我们的设计�
      所有 Action 共享，按列表顺序包裹 Action 执行。不列 = 不启用；用默认配置 = 默认功能；
      换配置 = 同类传不同 Config；换功能 = 换类。**框架不搞注册/覆盖/默认策略机制**——就是
      普通 Python 组合。
-   - **Action 形态**：`action_xxx()` 方法（action id = `xxx`）或独立 callable 类
-     （`__call__`），签名一致即可。一个 Controller 注册一次，四端各自发现其全部 Action
-     （REST 多路由 / MCP 多 tool / CLI 多子命令）。
+   - **Action 形态**：只有独立的 `Action` / `AsyncAction` 对象（`run(ctx) -> V`）。
+     `ActionSpec` 是唯一声明来源：id、输入、输出、scope、effect、四端 binding 都在
+     这里。一个 Controller 把同一业务域的 ActionSpec 聚合一次，四端从清单生成
+     REST 路由 / MCP tool / CLI 子命令；没有 `action_` 前缀、没有 `dir()` 发现。
    - **配置粒度**：Feature 实例共享于 Controller 级；per-action 差异（如各 Action 的 scope）
      放进 Feature 的 Config（如 `AccessConfig.scopes_by_action`），不另建机制。
 2. **框架自带的 Feature 类**：v0 提供 `AccessFeature`、`LoggingFeature` 及其 Config 类；
@@ -205,14 +207,18 @@ service locator（隐式、不利测试）；Django CBV 深 mixin（守护规则
 Laravel 13.x `laravel.com/docs/13.x/{controllers,authorization,middleware,routing}`；
 Yii2 `yiiframework.com/doc/guide/2.0/en/{structure-controllers,security-authorization,concept-service-locator}`。
 
-### 同步/异步双轨与 Controller 生命周期
+### 同步/异步双轨与 Controller 生命周期（2026-12-12 拍板：对等，互不引入）
 
-- **类级别成对、方法同名**：`X` / `AsyncX` 两个类，公开方法名完全一致（`action_xxx`、
-  `list_runs`、`init`…，`Feature` 的包裹方法同理），同步类用 `def`、异步类用 `async def`。
-  Service / Controller / Action / Feature / Container / 注册原语全部强制成对；Config /
-  V / 元数据为纯数据、不分轨。guard 检查成对性、方法名一致，缺一轨不通过。
-- **不依赖 bridge**：Flask / CLI / stdio MCP 走同步类，FastAPI / HTTP MCP 走异步类，
-  各自整条调用链原生同轨，避免 loop 绑定坑。
+- **类级别成对、方法同名**：`X` / `AsyncX` 两个类，公开方法名完全一致（`run`、
+  `list_runs`、`init`…，`Feature` 的 `wrap`/`observe` 同理），同步类用 `def`、异步类用
+  `async def`。Service / Controller / Action / Feature / Container / Application 全部
+  强制成对；Config / V / 元数据为纯数据、不分轨。guard 检查成对性、方法名一致，
+  缺一轨不通过。
+- **互不引入**：同步模块不得 import 异步模块，反之亦然；不得用 `asyncio.run`、
+  `to_thread`、`run_in_executor`、`asgiref` 互相桥接。共享只允许纯数据/纯 CPU 的中性
+  模块（`ActionSpec`、Config、错误、V、`ActionContext`）。
+- **不混轨**：Flask / 同步 CLI 只 mount 同步 Application；FastAPI / FastMCP / 异步 CLI
+  只 mount 异步 Application。一个应用可以只实现一条轨。
 - **Controller 全局常驻（单例）**：由 Container 持有；因无状态要求可跨请求复用。guard
   静态检查：Controller / Action / Feature 不得有可变实例属性，动作执行中不得给 `self`
   赋值；请求态一律进 `ActionContext` / contextvars。若 guard 无法可靠检查，退回每请求
@@ -271,12 +277,13 @@ mcpserver 冻结最后 1.0 版本、只收 bugfix、置顶弃用指引。
 
 1. 文件头注释：`# src/rhosocial/agentplane/xxx.py`
 2. 行宽 100 字符；类型注解 3.10+；LF 结尾（`.gitattributes` 已强制）
-3. Sync/Async 双轨（**强制成对**）：同步/异步是**类级别**的区分
+3. Sync/Async 双轨（**强制成对，互不引入**）：同步/异步是**类级别**的区分
    （`GitHubService` / `AsyncGitHubService`、`ListRunsController` /
    `AsyncListRunsController`、`AccessFeature` / `AsyncAccessFeature`），两个类的公开
-   方法**同名**（都叫 `action_xxx()`、`list_runs()`、`init()`…），仅一为 `def`、
-   一为 `async def`。Service / Controller / Action / Feature / Container 都必须成对
-   出现，由 guard 检查；Config / V / 元数据不分轨。不以 bridge 兜底的单轨实现替代。
+   方法**同名**（都叫 `run()`、`list_runs()`、`init()`…），仅一为 `def`、
+   一为 `async def`。Service / Controller / Action / Feature / Container / Application
+   都必须成对出现，由 guard 检查；Config / V / 元数据不分轨。同步模块不得 import
+   异步模块，反之亦然；不以 bridge 兜底的单轨实现替代。
 4. 本地测试只涉当前改动，单次 ≤180 秒；全量交给远程 CI
 
 ## 目录结构（规划，抽取期定稿）
@@ -325,28 +332,50 @@ class AccessConfig:                          # 纯数据，不分轨
 
 class AccessFeature:                         # 同步轨
     def __init__(self, config: AccessConfig) -> ...
-    def wrap(self, action, ctx: ActionContext) -> V: ...   # 有效性→访问权→限速
+    def wrap(self, action, ctx: ActionContext) -> V: ...
+    def observe(self, ctx: ActionContext, outcome: Outcome) -> None: ...
 
-class AsyncAccessFeature:                    # 异步轨：同名 wrap
+class AsyncAccessFeature:                    # 异步轨：同名 wrap/observe
     async def wrap(self, action, ctx: ActionContext) -> V: ...
+    async def observe(self, ctx: ActionContext, outcome: Outcome) -> None: ...
 
-class RunsController:                        # 同步轨：Flask / CLI
-    features = [AccessFeature(AccessConfig()), LoggingFeature(LoggingConfig())]
+class ListRuns(Action):                      # 同步轨：独立 Action
+    def __init__(self, github: GitHubService) -> ...
+    def run(self, ctx: ActionContext) -> V: ...
 
-    def __init__(self, github: GitHubService): ...
-    def action_list(self, ctx: ActionContext) -> V: ...     # action id = "list"
+class AsyncListRuns(AsyncAction):            # 异步轨：独立 Action
+    def __init__(self, github: AsyncGitHubService) -> ...
+    async def run(self, ctx: ActionContext) -> V: ...
 
-class AsyncRunsController:                   # 异步轨：FastAPI / HTTP MCP
-    features = [AsyncAccessFeature(AccessConfig()), AsyncLoggingFeature(LoggingConfig())]
+class RunsController(Controller):            # 同步轨：Flask / 同步 CLI
+    def __init__(self, github: GitHubService) -> None:
+        self._actions = (
+            ActionSpec(
+                id="list",
+                action=ListRuns(github),
+                track="sync",
+                scopes=frozenset({"github.runs:read"}),
+                effect="read",
+                rest=RestBinding(path="/runs", method="GET"),
+                cli=CliBinding(command=("runs", "list")),
+                mcp=McpBinding(tool="runs_list"),
+            ),
+        )
 
-    def __init__(self, github: AsyncGitHubService): ...
-    async def action_list(self, ctx: ActionContext) -> V: ...  # 同名 action
+    @property
+    def actions(self) -> tuple[ActionSpec, ...]: ...
+
+class AsyncRunsController(AsyncController):  # 异步轨：FastAPI / HTTP MCP
+    ...
 ```
 
-- **Action 两种形态**：`action_xxx()` 方法，或独立 callable 类（`__call__`），签名统一
-  `(ctx: ActionContext) -> V`。一个 Controller 注册一次，四端发现其全部 Action
-  （REST 多路由 / MCP 多 tool / CLI 多子命令）。action 名供 `DelegatedActionLinkService`
-  按名生成链接。
+- **Action 唯一形态**：独立 `Action` / `AsyncAction` 对象，签名 `run(ctx) -> V`。
+  `ActionSpec` 是唯一声明来源；一个 Controller 聚合同一业务域的 ActionSpec，四端从
+  清单生成 REST 路由 / MCP tool / CLI 子命令。action id 供
+  `DelegatedActionLinkService` 按名生成链接。**取消 `action_xxx()` 方法约定**。
+- `Application` / `AsyncApplication` 成对；`MountedAction` / `AsyncMountedAction`
+  绑定 `(spec, surface)`，不做混轨。Feature 采用 `wrap` + `observe`，`observe`
+  在结果或异常之后收到 `Outcome`。
 - Feature 按 `features` 列表顺序包裹 Action 执行；框架 v0 只提供 `AccessFeature` /
   `LoggingFeature` 及其 Config，其余由应用写类。需持久化的 Feature 声明命名后端。
 - `Service` 成对：`GitHubService.list_runs()` / `AsyncGitHubService.list_runs()`。

@@ -31,8 +31,9 @@ Work order (identity line first, per vistart's 2026-11-06 decision):
 
 - [x] **K0** — Keycloak baseline (compose + realm skeleton; verified 2026-11-06,
       see `deploy/keycloak/README.md`)
-- [ ] **A0/A1** — agentplane v0 core (Container, Service / Controller / View
-      skeleton, named backends, guard primitives)
+- [ ] **A0/A1** — agentplane v0 core (ActionSpec, paired Action/Controller/
+      Surface/Application, View, security core, guard primitives) ← *A0.1
+      contract frozen; shells land next*
 - [ ] **U1/U2** — python-user application shape (REST+CLI → Web; app-side plans
       live in the python-user repo)
 - [ ] **A2** — shell/mcp + KeycloakIdentity + provisioning (incl. absorbing the
@@ -49,13 +50,15 @@ protocols and guard tests. The pattern-level **M layer** is provided by
 Redis keys, object storage) that the Controller never sees or interacts with.
 Whether those backends share the pattern-level database or use separate pools is
 an App configuration decision; the framework supplies named backends and
-injection, not a fixed topology. A **Controller hosts Actions and Features**:
-Actions are the use-case units (`(ctx: ActionContext) -> V`), while Features are
-cross-cutting feature classes instantiated with a config class
-(`AccessFeature(AccessConfig(...))`) and shared by all Actions. Cross-cutting
-concerns such as access control and logging are Features, not HTTP middleware —
-the same path handles user Bearer tokens and webhook HMAC. HTTP servers / routing
-are left to FastAPI, Flask, etc.
+injection, not a fixed topology. A **Controller groups Actions**, and an Action
+is a standalone `Action` / `AsyncAction` object (`run(ctx) -> V`) declared by an
+`ActionSpec` — there is no `action_` naming convention. Cross-cutting concerns
+(access, logging, audit, tracing) are `Surface` Features with `wrap` for
+admission and `observe` for outcome; they are attached at mount time, not on the
+Controller, and the same path handles user Bearer tokens and webhook HMAC. Sync
+and async tracks are peers that never import or bridge into each other: Flask /
+sync CLI mount a sync `Application`, FastAPI / FastMCP / async CLI mount an
+async `AsyncApplication`. HTTP servers / routing are left to FastAPI, Flask, etc.
 (with uvicorn or gunicorn); request validation is optional via the protocol-neutral
 `Input` contract, with a `[pydantic]` extra as the default implementation. Application
 topology — one app or many —
