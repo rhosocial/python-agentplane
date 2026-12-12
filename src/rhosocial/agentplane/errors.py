@@ -90,7 +90,23 @@ class RateLimited(AgentplaneError):
     code = "rate_limited"
 
 
-class StorageUnavailable(AgentplaneError):
-    """The backing store cannot answer right now (REST 503)."""
+class ServiceUnavailable(AgentplaneError):
+    """The service cannot answer right now (503); retry may help."""
 
     code = "service_unavailable"
+
+
+class StorageUnavailable(ServiceUnavailable):
+    """The backing store cannot answer right now (503)."""
+
+
+class PayloadTooLarge(AgentplaneError):
+    """The request body exceeded the endpoint's limit (413)."""
+
+    code = "payload_too_large"
+
+
+class RequestTimeout(AgentplaneError):
+    """Reading the request took longer than the endpoint's budget (408)."""
+
+    code = "request_timeout"

@@ -24,9 +24,13 @@ def build_context(
     raw_body: bytes = b"",
     headers: Mapping[str, str] | None = None,
 ) -> ActionContext:
-    input_value: Any = raw
-    if spec.input is not None:
+    if spec.rest is not None and spec.rest.raw_body:
+        # The action consumes the bytes itself (a webhook parses its payload).
+        input_value: Any = raw_body
+    elif spec.input is not None:
         input_value = parse_input(spec.input, raw or {})
+    else:
+        input_value = raw
     ctx = ActionContext(input=input_value, credential=credential, trace_id=trace_id)
     ctx.transport["name"] = "rest"
     ctx.transport["http"] = {

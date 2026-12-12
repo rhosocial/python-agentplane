@@ -11,10 +11,12 @@ from ...errors import (
     AgentplaneError,
     DuplicateObject,
     NotFound,
+    PayloadTooLarge,
     PermissionDenied,
     RateLimited,
+    RequestTimeout,
+    ServiceUnavailable,
     StateConflict,
-    StorageUnavailable,
     Unauthenticated,
     ValidationError,
 )
@@ -28,7 +30,9 @@ ERROR_STATUS: tuple[tuple[type[BaseException], int], ...] = (
     (DuplicateObject, 409),
     (StateConflict, 409),
     (RateLimited, 429),
-    (StorageUnavailable, 503),
+    (PayloadTooLarge, 413),
+    (RequestTimeout, 408),
+    (ServiceUnavailable, 503),
     (AgentplaneError, 500),
 )
 

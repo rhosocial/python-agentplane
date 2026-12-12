@@ -7,6 +7,7 @@ Never imports ``shell/rest/flask.py`` and never calls a sync Application.
 
 from __future__ import annotations
 
+import asyncio
 import inspect
 import json
 import logging
@@ -15,9 +16,10 @@ from typing import Any
 
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
+from starlette.requests import ClientDisconnect
 
 from ...application.async_ import AsyncApplication
-from ...errors import AgentplaneError, ValidationError
+from ...errors import AgentplaneError, PayloadTooLarge, RequestTimeout, ValidationError
 from .context import build_context
 from .errors import error_payload, headers_for, status_for
 from .probes import HEALTH_PATHS, live_payload, readiness_payload, ready_payload
@@ -114,7 +116,7 @@ def mount_probes(
 def _make_endpoint(application: AsyncApplication, spec: Any) -> Any:
     async def endpoint(request: Request) -> JSONResponse:
         try:
-            raw, body = await _raw_input(request)
+            raw, body = await _raw_input(request, spec)
             ctx = build_context(
                 spec,
                 credential=_bearer(request),
@@ -132,6 +134,10 @@ def _make_endpoint(application: AsyncApplication, spec: Any) -> Any:
                 content=error_payload(exc),
                 headers=headers_for(exc),
             )
+        except ClientDisconnect:
+            # The sender gave up mid-body; the next delivery (or a read) repairs
+            # the gap, so this is an answer, not a traceback.
+            return JSONResponse({"status": "disconnected"})
         try:
             result = await application.dispatch(spec.id, ctx)
         except AgentplaneError as exc:
@@ -151,8 +157,54 @@ def _make_endpoint(application: AsyncApplication, spec: Any) -> Any:
     return endpoint
 
 
-async def _raw_input(request: Request) -> tuple[dict[str, Any], bytes]:
-    body = await request.body()
+async def read_bounded_body(
+    request: Request,
+    *,
+    limit: int | None = None,
+    timeout: float | None = None,
+) -> bytes:
+    """Read the whole body, refusing one that is too big or too slow.
+
+    A webhook body is attacker-controlled: it may be enormous and may arrive
+    one byte at a time. Without a bound, one caller can exhaust the process.
+    With no limit and no timeout this is exactly ``request.body()``.
+    """
+    if limit is None and timeout is None:
+        return await request.body()
+
+    chunks: list[bytes] = []
+    size = 0
+
+    async def pump() -> None:
+        nonlocal size
+        async for chunk in request.stream():
+            if not chunk:
+                continue
+            size += len(chunk)
+            if limit is not None and size > limit:
+                raise PayloadTooLarge(
+                    f"request body exceeds {limit} bytes",
+                    details={"limit": limit},
+                )
+            chunks.append(chunk)
+
+    try:
+        await asyncio.wait_for(pump(), timeout if timeout and timeout > 0 else None)
+    except asyncio.TimeoutError as exc:
+        raise RequestTimeout(
+            "reading the request body timed out",
+            details={"timeout_seconds": timeout},
+        ) from exc
+    return b"".join(chunks)
+
+
+async def _raw_input(request: Request, spec: Any) -> tuple[dict[str, Any], bytes]:
+    rest = spec.rest
+    body = await read_bounded_body(
+        request,
+        limit=rest.body_limit_bytes if rest is not None else None,
+        timeout=rest.body_timeout_seconds if rest is not None else None,
+    )
     raw: dict[str, Any] = {}
     if request.headers.get("content-type", "").split(";")[0].strip() == "application/json":
         try:

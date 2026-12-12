@@ -53,6 +53,12 @@ class RestBinding:
     status: int = 200
     tags: tuple[str, ...] = ()
     operation_id: str | None = None
+    #: Hand the raw request bytes to the action as ``ctx.input`` (webhooks:
+    #: the service parses the payload itself and the signature covers bytes).
+    raw_body: bool = False
+    #: Bounded body read; ``None`` keeps the framework's unbounded read.
+    body_limit_bytes: int | None = None
+    body_timeout_seconds: float | None = None
 
     def __post_init__(self) -> None:
         if not self.path:
@@ -63,6 +69,10 @@ class RestBinding:
             )
         if not 100 <= self.status <= 599:
             raise ValidationError(f"rest status {self.status!r} is outside 100..599")
+        if self.body_limit_bytes is not None and self.body_limit_bytes <= 0:
+            raise ValidationError("body_limit_bytes must be positive")
+        if self.body_timeout_seconds is not None and self.body_timeout_seconds < 0:
+            raise ValidationError("body_timeout_seconds must not be negative")
 
 
 @dataclass(frozen=True)
