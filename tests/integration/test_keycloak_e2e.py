@@ -105,6 +105,13 @@ async def _provision_client(
     )
     assigned.raise_for_status()
 
+    ghat = await _scope_id(http, headers, "ghat.runs:read")
+    assigned = await http.put(
+        f"/admin/realms/{REALM}/clients/{uuid}/default-client-scopes/{ghat}",
+        headers=headers,
+    )
+    assigned.raise_for_status()
+
     mapper = await http.post(
         f"/admin/realms/{REALM}/clients/{uuid}/protocol-mappers/models",
         headers=headers,
@@ -134,7 +141,7 @@ async def _service_token(http: httpx.AsyncClient, client_id: str, secret: str) -
             "grant_type": "client_credentials",
             "client_id": client_id,
             "client_secret": secret,
-            "scope": "user.users:read",
+            "scope": "user.users:read ghat.runs:read",
         },
     )
     response.raise_for_status()
@@ -149,6 +156,7 @@ async def test_real_keycloak_token_resolves(http: httpx.AsyncClient) -> None:
         claims = jwt.decode(token, options={"verify_signature": False})
         assert AUDIENCE in claims["aud"]
         assert "user.users:read" in claims.get("scope", "").split()
+        assert "ghat.runs:read" in claims.get("scope", "").split()
 
         resolver = AsyncKeycloakResolver(
             KeycloakConfig(issuer=ISSUER, audience=AUDIENCE, jwks_uri=JWKS_URI),
@@ -162,6 +170,7 @@ async def test_real_keycloak_token_resolves(http: httpx.AsyncClient) -> None:
         assert principal is not None
         assert principal.subject == claims["sub"]
         assert "user.users:read" in principal.scopes
+        assert "ghat.runs:read" in principal.scopes
         assert principal.claims["iss"] == ISSUER
     finally:
         await _delete_client(http, headers, uuid)

@@ -438,6 +438,86 @@
         "display.on.consent.screen": "false"
       },
       "protocolMappers": []
+    },
+    {
+      "name": "ghat.status:read",
+      "description": "github-actions-tracker: read service status",
+      "protocol": "openid-connect",
+      "attributes": {
+        "include.in.token.scope": "true",
+        "display.on.consent.screen": "false"
+      },
+      "protocolMappers": []
+    },
+    {
+      "name": "ghat.repos:read",
+      "description": "github-actions-tracker: read tracked repositories",
+      "protocol": "openid-connect",
+      "attributes": {
+        "include.in.token.scope": "true",
+        "display.on.consent.screen": "false"
+      },
+      "protocolMappers": []
+    },
+    {
+      "name": "ghat.runs:read",
+      "description": "github-actions-tracker: read runs and wait on them",
+      "protocol": "openid-connect",
+      "attributes": {
+        "include.in.token.scope": "true",
+        "display.on.consent.screen": "false"
+      },
+      "protocolMappers": []
+    },
+    {
+      "name": "ghat.jobs:read",
+      "description": "github-actions-tracker: read jobs and steps",
+      "protocol": "openid-connect",
+      "attributes": {
+        "include.in.token.scope": "true",
+        "display.on.consent.screen": "false"
+      },
+      "protocolMappers": []
+    },
+    {
+      "name": "ghat.logs:read",
+      "description": "github-actions-tracker: read job and step logs",
+      "protocol": "openid-connect",
+      "attributes": {
+        "include.in.token.scope": "true",
+        "display.on.consent.screen": "false"
+      },
+      "protocolMappers": []
+    },
+    {
+      "name": "ghat.runs:write",
+      "description": "github-actions-tracker: trigger, re-run or cancel runs (spends CI minutes)",
+      "protocol": "openid-connect",
+      "attributes": {
+        "include.in.token.scope": "true",
+        "display.on.consent.screen": "false"
+      },
+      "protocolMappers": []
+    },
+    {
+      "name": "ghat.admin:admin",
+      "description": "github-actions-tracker: operator surface (credentials, subscriptions)",
+      "protocol": "openid-connect",
+      "attributes": {
+        "include.in.token.scope": "true",
+        "display.on.consent.screen": "false"
+      },
+      "protocolMappers": []
+    },
+    {
+      "name": "ghat.webhooks:deliver",
+      "description": "github-actions-tracker: verified GitHub webhook delivery",
+      "protocol": "openid-connect",
+      "attributes": {
+        "include.in.token.scope": "true",
+        "display.on.consent.screen": "false"
+      },
+      "protocolMappers": []
     }
   ],
   "defaultDefaultClientScopes": [
@@ -449,7 +529,15 @@
   "defaultOptionalClientScopes": [
     "user.users:read",
     "user.users:manage",
-    "user.audit:read"
+    "user.audit:read",
+    "ghat.status:read",
+    "ghat.repos:read",
+    "ghat.runs:read",
+    "ghat.jobs:read",
+    "ghat.logs:read",
+    "ghat.runs:write",
+    "ghat.admin:admin",
+    "ghat.webhooks:deliver"
   ],
   "clients": [
     {
