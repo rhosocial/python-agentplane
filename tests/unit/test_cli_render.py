@@ -50,3 +50,31 @@ def test_json_mode_ignores_the_renderer() -> None:
     shell, out = _shell()
     assert shell.execute(["show", "--json"]) == 0
     assert json.loads(out.getvalue()) == {"a": 1, "b": "two"}
+
+
+class _Input:
+    @classmethod
+    def from_protocol_data(cls, raw):
+        return raw
+
+    @classmethod
+    def protocol_schema(cls) -> dict:
+        return {
+            "type": "object",
+            "properties": {"run_id": {"type": "integer"}},
+        }
+
+
+def test_snake_case_fields_become_dashed_options() -> None:
+    from rhosocial.agentplane.shell.cli.common import build_parser
+
+    spec = ActionSpec(
+        id="x",
+        action=_Echo(),
+        track="async",
+        input=_Input,
+        credential="none",
+        cli=CliBinding(command=("x",)),
+    )
+    args = build_parser("t", "", (spec,)).parse_args(["x", "--run-id", "7"])
+    assert args.run_id == 7

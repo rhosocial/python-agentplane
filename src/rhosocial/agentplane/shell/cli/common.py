@@ -72,7 +72,9 @@ def _add_input_args(parser: argparse.ArgumentParser, spec: ActionSpec) -> None:
     properties = schema.get("properties", {})
     for name, prop in properties.items():
         kind = str(prop.get("type", "string"))
-        option = f"--{name}"
+        # ``run_id`` is addressed as ``--run-id``; argparse stores it back
+        # under ``run_id``, which is the key ``collect_input`` reads.
+        option = f"--{name.replace('_', '-')}"
         if kind == "boolean":
             parser.add_argument(option, action="store_true", default=None)
         elif kind in {"integer", "number"}:
