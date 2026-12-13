@@ -49,6 +49,10 @@ web = [
     "httpx",
     "jinja2",
 ]
+# The Pydantic implementation of the InputModel contract (extras/pydantic.py).
+pydantic = [
+    "pydantic>=2",
+]
 # MCP shell (official SDK v2) + Keycloak resource-server verification.
 mcp = [
     "mcp>=2.3,<3",

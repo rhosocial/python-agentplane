@@ -12,6 +12,7 @@ from typing import Any, TextIO
 
 from ...actions import ActionSpec
 from ...errors import AgentplaneError
+from ...inputs import schema_type
 from ...views import render_view
 
 EXIT_CODES: dict[str, int] = {
@@ -71,7 +72,7 @@ def _add_input_args(parser: argparse.ArgumentParser, spec: ActionSpec) -> None:
     schema = spec.input.protocol_schema()
     properties = schema.get("properties", {})
     for name, prop in properties.items():
-        kind = str(prop.get("type", "string"))
+        kind = schema_type(prop)
         # ``run_id`` is addressed as ``--run-id``; argparse stores it back
         # under ``run_id``, which is the key ``collect_input`` reads.
         option = f"--{name.replace('_', '-')}"

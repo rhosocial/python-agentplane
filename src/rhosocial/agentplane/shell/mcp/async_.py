@@ -24,7 +24,7 @@ from ...actions import ActionSpec, McpBinding
 from ...application.async_ import AsyncApplication
 from ...context import ActionContext
 from ...errors import AgentplaneError, ValidationError
-from ...inputs import parse_input
+from ...inputs import parse_input, schema_type
 from ...security.base import Principal
 from ...views import render_view
 
@@ -171,7 +171,7 @@ def _args_model(schema: dict[str, Any]) -> type[ArgModelBase]:
     fields: dict[str, Any] = {}
     required = set(schema.get("required", []))
     for name, prop in schema.get("properties", {}).items():
-        kind = str(prop.get("type", "string"))
+        kind = schema_type(prop)
         annotation: Any = {
             "string": str,
             "integer": int,

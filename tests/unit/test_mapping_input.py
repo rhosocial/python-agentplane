@@ -82,3 +82,34 @@ def test_duplicate_fields_are_rejected() -> None:
 def test_a_required_field_cannot_have_a_default() -> None:
     with pytest.raises(ValueError):
         FieldSpec("x", required=True, default=1)
+
+
+def test_schema_type_resolves_optional_and_container_properties() -> None:
+    from rhosocial.agentplane import schema_type
+
+    assert schema_type({"type": "string"}) == "string"
+    assert schema_type({"anyOf": [{"type": "integer"}, {"type": "null"}]}) == "integer"
+    assert schema_type({"anyOf": [{"type": "null"}, {"type": "array", "items": {}}]}) == "array"
+    assert schema_type({"properties": {"a": {"type": "string"}}}) == "object"
+    assert schema_type({"additionalProperties": {"type": "string"}}) == "object"
+    assert schema_type({}) == "string"
+
+
+def test_pydantic_input_is_the_recommended_model() -> None:
+    pydantic = pytest.importorskip("pydantic")
+    from rhosocial.agentplane.extras.pydantic import PydanticInput
+
+    class FindInput(PydanticInput):
+        repository: str = pydantic.Field(description="owner/repo")
+        limit: int = 10
+
+    value = FindInput.from_protocol_data({"repository": "a/b", "limit": "5"})
+    assert value.repository == "a/b"
+    assert value.limit == 5
+
+    with pytest.raises(pydantic.ValidationError):
+        FindInput.from_protocol_data({"repository": "a/b", "nope": 1})
+
+    schema = FindInput.protocol_schema()
+    assert schema["required"] == ["repository"]
+    assert schema["properties"]["limit"]["default"] == 10

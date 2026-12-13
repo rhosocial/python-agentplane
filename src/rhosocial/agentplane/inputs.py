@@ -165,3 +165,31 @@ def parse_input(model: type[InputT] | None, raw: Mapping[str, Any] | None) -> In
     if model is None or raw is None:
         return None
     return model.from_protocol_data(raw)
+
+
+def schema_type(prop: Mapping[str, Any]) -> str:
+    """The JSON type of one schema property.
+
+    Pydantic v2 spells ``int | None`` as ``{"anyOf": [{"type": "integer"},
+    {"type": "null"}]}``, so a shell that reads ``prop["type"]`` sees nothing
+    and falls back to string. Resolve unions to their first non-null arm, and
+    treat an unresolvable property as an opaque value.
+    """
+    kind = prop.get("type")
+    if isinstance(kind, str):
+        return kind
+    for key in ("anyOf", "oneOf"):
+        options = prop.get(key)
+        if not isinstance(options, list):
+            continue
+        for option in options:
+            if not isinstance(option, Mapping):
+                continue
+            resolved = schema_type(option)
+            if resolved != "null":
+                return resolved
+    if prop.get("properties") or prop.get("additionalProperties"):
+        return "object"
+    if prop.get("items"):
+        return "array"
+    return "string"

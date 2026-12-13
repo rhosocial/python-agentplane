@@ -50,7 +50,7 @@ from .errors import (
     ValidationError,
 )
 from .features.base import AccessConfig, AuditConfig, AuditSink, LoggingConfig, TracingConfig
-from .inputs import FieldSpec, InputModel, mapping_input, parse_input
+from .inputs import FieldSpec, InputModel, mapping_input, parse_input, schema_type
 from .security.base import Principal, RateLimit, validate_scope
 from .security.csrf.base import CsrfConfig
 from .security.delegated.base import (
@@ -197,6 +197,7 @@ __all__ = [
     "FieldSpec",
     "mapping_input",
     "parse_input",
+    "schema_type",
     "AccessConfig",
     "AuditConfig",
     "AuditSink",
