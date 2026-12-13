@@ -34,8 +34,23 @@ class PydanticInput(BaseModel):
 
     @classmethod
     def from_protocol_data(cls, raw: Mapping[str, Any]) -> PydanticInput:
-        """Validate raw protocol data into this model."""
-        return cls.model_validate(dict(raw))
+        """Validate raw protocol data into this model.
+
+        Pydantic's own error is translated into the framework's semantic
+        ``ValidationError``, so a shell never has to know which validator an
+        application chose.
+        """
+        from pydantic import ValidationError as PydanticValidationError
+
+        from ..errors import ValidationError
+
+        try:
+            return cls.model_validate(dict(raw))
+        except PydanticValidationError as exc:
+            raise ValidationError(
+                str(exc),
+                details={"errors": exc.errors(include_url=False, include_input=False)},
+            ) from exc
 
     @classmethod
     def protocol_schema(cls) -> dict[str, Any]:
