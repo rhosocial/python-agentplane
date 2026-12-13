@@ -98,14 +98,21 @@ def bounded(
 
 
 def render_view(view: Any) -> Any:
-    """Turn a V value into a plain mapping when it declares one.
+    """Turn a V value into plain data when it declares a shape.
 
-    Plain mappings/lists/scalars pass through unchanged; dataclasses are
-    converted to dicts; objects implementing ``as_dict`` use their own shape.
-    Shells must call this instead of guessing ``jsonify`` behaviour.
+    Mappings/lists/scalars pass through unchanged; objects implementing
+    ``as_dict`` use their own shape; Pydantic models are dumped in JSON mode;
+    dataclasses are converted to dicts. Shells must call this instead of
+    guessing ``jsonify`` behaviour.
     """
     if isinstance(view, View):
         return view.as_dict()
+    dump = getattr(view, "model_dump", None)
+    if callable(dump):
+        try:
+            return dump(mode="json")
+        except TypeError:  # not a Pydantic-shaped model_dump
+            return dump()
     if is_dataclass(view) and not isinstance(view, type):
         return asdict(view)
     return view

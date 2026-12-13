@@ -27,6 +27,8 @@ from .rules import (
     assert_no_mutable_instance_state,
     assert_surface_mandatory,
     assert_track_isolation,
+    assert_typed_action_io,
+    assert_validation_lives_in_models,
 )
 
 __all__ = [
@@ -38,4 +40,6 @@ __all__ = [
     "assert_no_mutable_instance_state",
     "assert_surface_mandatory",
     "assert_track_isolation",
+    "assert_typed_action_io",
+    "assert_validation_lives_in_models",
 ]

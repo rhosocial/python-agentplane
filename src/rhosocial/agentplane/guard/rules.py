@@ -122,6 +122,51 @@ def assert_action_specs(actions: Iterable[ActionSpec]) -> None:
             seen_mcp.add(spec.mcp.tool)
 
 
+def assert_typed_action_io(actions: Iterable[ActionSpec]) -> None:
+    """Every declared input is a real model, not a loose mapping.
+
+    The project rule is "fat model, thin controller": caller data is validated
+    by an ``InputModel`` (``from_protocol_data`` + ``protocol_schema``), and the
+    action receives the validated object.
+    """
+    for spec in actions:
+        if spec.input is None:
+            continue
+        model = spec.input
+        for name in ("from_protocol_data", "protocol_schema"):
+            if not callable(getattr(model, name, None)):
+                raise AssertionError(
+                    f"action {spec.id!r} input {model!r} does not implement {name}()"
+                )
+        schema = model.protocol_schema()
+        if not isinstance(schema, dict) or schema.get("type") != "object":
+            raise AssertionError(f"action {spec.id!r} input schema must be a JSON object schema")
+
+
+def assert_validation_lives_in_models(package_root: Path) -> None:
+    """Protocol parsing is declared by models, never by half a model.
+
+    A class that parses protocol data must also publish its schema -- that pair
+    is what makes it an ``InputModel``. A stray ``from_protocol_data`` on a
+    controller or shell is where validation starts leaking into execution code.
+    """
+    for path in package_root.rglob("*.py"):
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        for node in ast.walk(tree):
+            if not isinstance(node, ast.ClassDef):
+                continue
+            methods = {
+                item.name
+                for item in node.body
+                if isinstance(item, (ast.FunctionDef, ast.AsyncFunctionDef))
+            }
+            if "from_protocol_data" in methods and "protocol_schema" not in methods:
+                raise AssertionError(
+                    f"{path}:{node.lineno}: {node.name} parses protocol data without "
+                    "declaring protocol_schema(); validation belongs to an InputModel"
+                )
+
+
 def _imported_modules(path: Path) -> set[str]:
     tree = ast.parse(path.read_text(encoding="utf-8"))
     names: set[str] = set()

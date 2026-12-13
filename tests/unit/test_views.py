@@ -34,3 +34,13 @@ def test_render_view_handles_plain_values() -> None:
     assert render_view({"x": 1}) == {"x": 1}
     assert render_view(_Plain(id=1)) == {"id": 1}
     assert render_view(bounded([1]))["data"] == [1]
+
+
+def test_render_view_dumps_pydantic_models() -> None:
+    pydantic = pytest.importorskip("pydantic")
+
+    class Item(pydantic.BaseModel):
+        id: int
+        at: str
+
+    assert render_view(Item(id=1, at="now")) == {"id": 1, "at": "now"}

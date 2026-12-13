@@ -109,3 +109,57 @@ def test_duplicate_rest_route_is_rejected() -> None:
     specs = [mounted.spec for mounted in sync_application().actions]
     with pytest.raises(AssertionError):
         assert_action_specs([specs[0], specs[1], specs[1]])
+
+
+def test_typed_io_guard_accepts_the_scenario_specs() -> None:
+    from rhosocial.agentplane.guard import assert_typed_action_io
+
+    assert_typed_action_io([mounted.spec for mounted in sync_application().actions])
+
+
+def test_typed_io_guard_rejects_a_loose_input() -> None:
+    from rhosocial.agentplane import ActionSpec
+    from rhosocial.agentplane.action.sync import Action
+    from rhosocial.agentplane.guard import assert_typed_action_io
+
+    class Noop(Action):
+        def run(self, ctx):
+            return None
+
+    class NotAModel:
+        pass
+
+    spec = ActionSpec(id="x", action=Noop(), track="sync", input=NotAModel)
+    with pytest.raises(AssertionError):
+        assert_typed_action_io([spec])
+
+
+def test_validation_must_live_in_a_model(tmp_path: Path) -> None:
+    from rhosocial.agentplane.guard import assert_validation_lives_in_models
+
+    package = tmp_path / "pkg"
+    package.mkdir()
+    (package / "controller.py").write_text(
+        "class Controller:\n" "    def from_protocol_data(self, raw):\n" "        return raw\n",
+        encoding="utf-8",
+    )
+    with pytest.raises(AssertionError):
+        assert_validation_lives_in_models(package)
+
+
+def test_validation_in_a_full_model_is_accepted(tmp_path: Path) -> None:
+    from rhosocial.agentplane.guard import assert_validation_lives_in_models
+
+    package = tmp_path / "pkg"
+    package.mkdir()
+    (package / "inputs.py").write_text(
+        "class GoodInput:\n"
+        "    @classmethod\n"
+        "    def from_protocol_data(cls, raw):\n"
+        "        return cls()\n"
+        "    @classmethod\n"
+        "    def protocol_schema(cls):\n"
+        "        return {'type': 'object'}\n",
+        encoding="utf-8",
+    )
+    assert_validation_lives_in_models(package)
