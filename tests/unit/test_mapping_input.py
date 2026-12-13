@@ -107,7 +107,7 @@ def test_pydantic_input_is_the_recommended_model() -> None:
     assert value.repository == "a/b"
     assert value.limit == 5
 
-    with pytest.raises(pydantic.ValidationError):
+    with pytest.raises(ValidationError):
         FindInput.from_protocol_data({"repository": "a/b", "nope": 1})
 
     schema = FindInput.protocol_schema()
