@@ -291,7 +291,12 @@ JOSE（`joserfc`）。JWKS 校验用 **PyJWT + `pyjwt[crypto]`**；异步轨走
    一为 `async def`。Service / Controller / Action / Feature / Container / Application
    都必须成对出现，由 guard 检查；Config / V / 元数据不分轨。同步模块不得 import
    异步模块，反之亦然；不以 bridge 兜底的单轨实现替代。
-4. 本地测试只涉当前改动，单次 ≤180 秒；全量交给远程 CI
+4. **类型化 I/O（胖模型瘦控制器）**：web / REST / CLI / MCP 的输入输出必须落在
+   数据类上（`InputModel`，应用层首选 `PydanticInput`）；字段校验只写在 Pydantic
+   类内（`Field` / validator），**不得出现在 Action 或 Shell 的执行逻辑里**。
+   `guard.assert_typed_action_io` 与 `guard.assert_validation_lives_in_models`
+   随框架分发。
+5. 本地测试只涉当前改动，单次 ≤180 秒；全量交给远程 CI
 
 ## 目录结构（规划，抽取期定稿）
 
