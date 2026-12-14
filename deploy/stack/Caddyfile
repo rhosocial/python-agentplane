@@ -8,6 +8,7 @@
 #   APP_DOMAIN   python-user app        -> user-app:8000
 #   AUTH_DOMAIN  Keycloak issuer       -> keycloak:8080
 #   API_DOMAIN   github-actions-tracker -> tracker:8000 / :18080
+#                                       -> tracker-mcp:8001 (/mcp, metadata)
 #   ACME_EMAIL   ACME account address
 #
 # AUTH_DOMAIN is permanent. Keycloak publishes
@@ -44,8 +45,17 @@
 		reverse_proxy tracker:18080
 	}
 
-	# REST (and, when the tracker's MCP listener is added as a second
-	# service, /mcp/* can be routed there in the same way).
+	# MCP listener (a second tracker process, `serve mcp`). The metadata
+	# document that starts OAuth discovery lives under the same host, so it
+	# must reach the same upstream as /mcp.
+	handle /mcp* {
+		reverse_proxy tracker-mcp:8001
+	}
+	handle /.well-known/oauth-protected-resource* {
+		reverse_proxy tracker-mcp:8001
+	}
+
+	# REST.
 	handle {
 		reverse_proxy tracker:8000
 	}
@@ -71,4 +81,7 @@
 # }
 # http://localhost:8083 {
 # 	reverse_proxy tracker:8000
+# }
+# http://localhost:8084 {
+# 	reverse_proxy tracker-mcp:8001
 # }

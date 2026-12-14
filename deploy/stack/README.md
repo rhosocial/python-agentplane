@@ -11,10 +11,11 @@ GitHub Actions tracker, and Caddy for TLS.
                             │              │              │
                 AUTH_DOMAIN │   APP_DOMAIN │  API_DOMAIN  │
                             ▼              ▼              ▼
-                      ┌──────────┐   ┌──────────┐   ┌──────────┐
-                      │ keycloak │   │ user-app │   │ tracker  │
-                      └────┬─────┘   └────┬─────┘   └────┬─────┘
-                           └──────────────┼──────────────┘
+                      ┌──────────┐   ┌──────────┐   ┌──────────────────┐
+                      │ keycloak │   │ user-app │   │ tracker          │
+                      └────┬─────┘   └────┬─────┘   │ tracker-mcp      │
+                           │              │         └────────┬─────────┘
+                           └──────────────┼──────────────────┘
                                           ▼
                                    ┌────────────┐
                                    │ postgres   │  keycloak / user / ghat
@@ -24,22 +25,25 @@ GitHub Actions tracker, and Caddy for TLS.
 Everything is one compose project (`rhosocial-identity`). Only Caddy binds
 public ports; the other services are internal or bound to `127.0.0.1`.
 
-> **Status.** `user-app` is the python-user application form (U1/U2). Until its
-> image is published, that service is the deployment contract rather than a
-> runnable image -- the rest of the stack starts without it
-> (`init/bootstrap.sh` detects this and says so). The environment-variable
-> names it consumes are listed in `docker-compose.yml`; when U1/U2 lands with
-> different names, only that mapping changes.
+> **Status.** `user-app` is the python-user application form (U1/U2). Its image
+> is built from the `Dockerfile` in the python-user repository (see "The
+> user-app image"); until one is available locally, that service is the
+> deployment contract rather than a runnable image -- the rest of the stack
+> starts without it (`init/bootstrap.sh` detects this and says so). The
+> environment-variable names it consumes are listed in `docker-compose.yml`;
+> when U1/U2 lands with different names, only that mapping changes.
 
 ## Files
 
 | Path | Purpose |
 |---|---|
-| `docker-compose.yml` | the five services, networks, volumes, healthchecks |
+| `docker-compose.yml` | the services, networks, volumes, healthchecks |
 | `.env.example` | every knob; copy to `.env` (gitignored) and fill it in |
 | `Caddyfile` | three hostnames, automatic HTTPS, commented local HTTP block |
 | `init/postgres/01-create-databases.sh` | first boot: roles + `keycloak`, `user`, `ghat` |
+| `init/patch-realm.py` | rewrite the realm's `user_app` URLs from `APP_DOMAIN` |
 | `init/bootstrap.sh` | first run: start, wait for Keycloak, print next steps |
+| `acceptance.sh` | post-deploy checks against a running stack |
 | `backup/backup.sh` | timestamped `pg_dump` of all three databases, N-day retention |
 | `backup/restore.md` | restore procedure, including a non-destructive rehearsal |
 
@@ -50,6 +54,8 @@ public ports; the other services are internal or bound to `127.0.0.1`.
   host, with inbound 80 and 443 reachable from the internet (Caddy needs them
   for ACME; 443/udp is optional, for HTTP/3).
 - Roughly 2 GB of RAM and a persistent disk for the volumes.
+- For the helper scripts: `bash` and `curl` (acceptance), Python 3 for
+  `init/patch-realm.py`.
 
 ## Install
 
@@ -106,9 +112,31 @@ stored in the database afterwards.
    back into `deploy/keycloak/realm-rhosocial.json` so a replay keeps it.
 5. Create the first end user and complete the forced TOTP registration.
 
-If `APP_DOMAIN` is not `localhost:8000`, update the `user_app` redirect URIs in
-`deploy/keycloak/realm-rhosocial.json` first, then delete the realm and restart
-Keycloak (import happens only at startup; an existing realm is skipped).
+If `APP_DOMAIN` is not `localhost:8000`, patch the realm import file before
+first start (see "Realm redirect URIs" below).
+
+## Realm redirect URIs
+
+`deploy/keycloak/realm-rhosocial.json` ships `http://localhost:8000/*` for the
+`user_app` client. Keycloak imports a realm only when it does not exist, so a
+real deployment needs the import file patched **and** the realm replayed:
+
+```bash
+cd deploy/stack
+APP_DOMAIN=app.example.com ./init/patch-realm.py
+# then: Keycloak console -> delete the rhosocial realm, and
+docker compose restart keycloak
+```
+
+The script rewrites `rootUrl`, `redirectUris`, `webOrigins` and the
+post-logout redirect of the `user_app` client. It is idempotent: the same
+domain produces the same file, and a matching file is left untouched (so the
+second run prints `unchanged`). A bare host gets `https://`; a local run passes
+the scheme (`--domain http://localhost:8081`). `--file` edits another copy and
+`--check` writes nothing and exits 1 when the file would change.
+
+No real domain is committed -- the domain is deployment input, read from
+`--domain` or `$APP_DOMAIN`.
 
 ## Domain and certificate model
 
@@ -160,12 +188,92 @@ Per-host names are simpler and are the recommended default.
 ### Local runs
 
 Use the commented `http://localhost:808{1,2,3}` block at the bottom of
-`Caddyfile` (app, Keycloak, tracker on separate ports) and comment out the
-three public site blocks. No DNS, no ACME, no certificate warnings. For a full
-browser login also add an override file setting
-`services.keycloak.environment.KC_HOSTNAME: http://localhost:8082` and point the
-realm's `user_app` redirect URIs at `http://localhost:8081`; the production
-issuer in `.env` stays untouched.
+`Caddyfile` (app, Keycloak, tracker on separate ports; 8084 is the MCP
+listener) and comment out the three public site blocks. No DNS, no ACME, no
+certificate warnings. For a full browser login also add an override file
+setting `services.keycloak.environment.KC_HOSTNAME: http://localhost:8082` and
+run `./init/patch-realm.py --domain http://localhost:8081` (then replay the
+realm, see "Realm redirect URIs"); the production issuer in `.env` stays
+untouched.
+
+## MCP listener
+
+The tracker exposes MCP on its own process and its own loopback port:
+
+| Service | Entrypoint | Container port | Host port | Public route |
+|---|---|---|---|---|
+| `tracker` | `serve all` (REST + webhooks) | 8000 / 18080 | `TRACKER_REST_PORT` / `TRACKER_WEBHOOK_PORT` | `API_DOMAIN` |
+| `tracker-mcp` | `serve mcp` | 8001 | `TRACKER_MCP_PORT` (8003) | `API_DOMAIN/mcp*` |
+
+Both services use the same `TRACKER_IMAGE` and the same environment anchor in
+the compose file; only the listener variables differ. `GHAT_RESOURCE_URL` is
+set to `https://<API_DOMAIN>/mcp`: it is the resource identifier in the
+discovery metadata and the only basis for the SDK's `Host`/`Origin` allowlist
+(without it only loopback `Host` headers pass and Caddy requests get
+`421 Invalid Host header`). Caddy routes both `/mcp*` and
+`/.well-known/oauth-protected-resource*` to this service, because OAuth
+discovery starts from the metadata document under the same host.
+
+**The tracker image must be built with the agentplane shell.** The MCP
+entrypoint serves the tracker's agentplane-backed application, so the image
+needs `rhosocial-agentplane` next to the tracker package. The tracker code on
+this branch already imports it; the default tracker `Dockerfile` installs only
+the tracker's declared dependencies, so add the sibling when building the
+image (in development, from its local path: `pip install -e ../python-agentplane`,
+or the matching worktree). python-user's image has the same requirement.
+
+## The user-app image
+
+`docker-compose.yml` references the image as `USER_APP_IMAGE`. Build it from
+the `Dockerfile` in the python-user repository:
+
+```bash
+cd <python-user checkout>
+docker build -t rhosocial/user-app:dev .
+# in deploy/stack/.env: USER_APP_IMAGE=rhosocial/user-app:dev
+```
+
+The image installs `rhosocial-user[app]` and serves port 8000 with
+`agentplane-admin --app rhosocial.user_app.serve:from_environment runserver`.
+`from_environment` is the zero-argument factory `agentplane-admin` needs: it
+reads the `USER_*` variables that `docker-compose.yml` sets (the database
+selector, the static bearer, the public URL) and builds the application.
+
+> **Development.** The `[app]` extra names `rhosocial-agentplane` by bare name
+> and it is not on any package index. In a dev checkout install the local
+> siblings from their paths first (from the python-user checkout:
+> `pip install -e ../python-agentplane && pip install -e '.[app]'`), or bake
+> them into a derived image; the Dockerfile documents that assumption. Only the
+> deployment image pulls from an index.
+
+## Acceptance
+
+`acceptance.sh` checks a **running** stack in order and stops at the first
+failure:
+
+```bash
+./acceptance.sh
+ACCEPTANCE_TOKEN=<bearer> ./acceptance.sh     # also checks tools/list
+```
+
+It reads `.env` when present (or takes `ACCEPTANCE_APP_URL` /
+`ACCEPTANCE_AUTH_URL` / `ACCEPTANCE_API_URL` / `ACCEPTANCE_MCP_URL` /
+`ACCEPTANCE_ISSUER` / `ACCEPTANCE_TOKEN` overrides) and checks:
+
+1. Keycloak discovery is reachable and names the issuer.
+2. The tracker's `/.well-known/oauth-protected-resource/mcp` names the issuer.
+3. `POST /mcp` without a token answers 401 with a `WWW-Authenticate: Bearer`
+   challenge.
+4. `https://<APP_DOMAIN>/` ends on Keycloak (the login redirect).
+5. With `ACCEPTANCE_TOKEN`: `tools/list` succeeds and `delegated_request` is
+   present.
+
+It needs `bash` and `curl`. Checks 2, 3 and 5 describe an OAuth-mode MCP
+deployment: a static bearer has no authorization server to advertise, so it
+serves no metadata document, and the tracker's own early 401 has no challenge
+before the SDK layers run. The default static-bearer stack fails those checks
+by design; they pass once the tracker MCP is configured with
+`GHAT_OAUTH_ISSUER` and a Keycloak-backed verifier.
 
 ## Upgrade
 
@@ -185,7 +293,7 @@ replaced while the stack serves:
 4. Remove the old container (`docker rm -f <old-id>`), leaving the new one. Caddy
    load-balances across the replicas by service name, so no request hits a
    stopped upstream.
-5. Repeat for `tracker`.
+5. Repeat for `tracker` and `tracker-mcp`.
 
 `docker compose up -d --no-deps user-app` on a single replica also works but is
 a brief 502, not zero downtime. If you need a guaranteed no-blip deploy, run the
@@ -251,7 +359,7 @@ certificates (re-issuable) and the Docker volumes themselves.
 
 ```bash
 # edit .env: AGENTPLANE_STATIC_BEARER and/or GHAT_API_KEY
-docker compose up -d --no-deps user-app tracker
+docker compose up -d --no-deps user-app tracker tracker-mcp
 ```
 
 An empty value disables the key; a new random value invalidates the old one.
@@ -300,4 +408,5 @@ outage.
 | `tracker` is unhealthy, `readyz` fails | Schema not initialised or DB unreachable | `docker compose run --rm --no-deps tracker rhosocial-github-actions-tracker-db init` |
 | `502` from Caddy | Upstream not running/healthy | `docker compose ps`, `docker compose logs <service>` |
 | `port is already allocated` | Another stack (for example `deploy/keycloak`) uses 8080/8000/18080 | Change the `*_PORT` values in `.env` |
+| `tracker-mcp`: `421 Invalid Host header` | `GHAT_RESOURCE_URL` does not match the public MCP URL | Set it to `https://<API_DOMAIN>/mcp` and restart `tracker-mcp` |
 | Tokens rejected only on one service | Clock skew | Keep host time in sync (`timedatectl`, w32time) |

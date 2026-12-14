@@ -6,7 +6,8 @@
 #
 #   caddy ──► keycloak     AUTH_DOMAIN  (public, issuer)
 #         ──► user-app     APP_DOMAIN   (public)
-#         ──► tracker      API_DOMAIN   (public)
+#         ──► tracker      API_DOMAIN   (public, REST + webhooks)
+#         ──► tracker-mcp  API_DOMAIN   (public, /mcp and its metadata)
 #
 # Only Caddy publishes public ports (80/443). Every other port is internal to
 # the compose network or bound to 127.0.0.1 for operator access.
@@ -27,6 +28,32 @@ x-postgres-env: &postgres-env
   KEYCLOAK_DB_PASSWORD: ${KEYCLOAK_DB_PASSWORD:?set KEYCLOAK_DB_PASSWORD in .env}
   USER_DB_PASSWORD: ${USER_DB_PASSWORD:?set USER_DB_PASSWORD in .env}
   GHAT_DB_PASSWORD: ${GHAT_DB_PASSWORD:?set GHAT_DB_PASSWORD in .env}
+
+# Shared by the tracker services: the REST/webhook process and the MCP
+# listener are the same image reading the same database, key and build stamp.
+# Only the listener variables differ; one anchor keeps them from drifting.
+x-tracker-env: &tracker-env
+  GHAT_DB_HOST: postgres
+  GHAT_DB_PORT: "5432"
+  GHAT_DB_USER: ghat
+  GHAT_DB_PASSWORD: ${GHAT_DB_PASSWORD:?set GHAT_DB_PASSWORD in .env}
+  GHAT_DB_NAME: ghat
+  GHAT_DB_SSLMODE: disable
+  # Static bearer for REST and MCP. Empty disables auth (startup warns), which
+  # is only acceptable behind a trusted network.
+  GHAT_API_KEY: ${GHAT_API_KEY:-}
+  GHAT_PUBLIC_BASE_URL: https://${API_DOMAIN:?set API_DOMAIN in .env}
+  GHAT_WEBHOOK_URL: https://${API_DOMAIN:?set API_DOMAIN in .env}/webhooks/github
+  GHAT_REST_HOST: 0.0.0.0
+  GHAT_REST_PORT: "8000"
+  GHAT_WEBHOOK_HOST: 0.0.0.0
+  GHAT_WEBHOOK_PORT: "18080"
+  # TLS terminates at Caddy, so the receivers speak plain HTTP.
+  GHAT_WEBHOOK_SSL_CERTFILE: ""
+  GHAT_WEBHOOK_SSL_KEYFILE: ""
+  # Schema and credentials are deployment steps, not boot steps.
+  GHAT_INITDB: skip
+  GHAT_LOG_LEVEL: ${GHAT_LOG_LEVEL:-INFO}
 
 services:
   # ---------------------------------------------------------------------------
@@ -168,27 +195,7 @@ services:
     restart: unless-stopped
     command: ["rhosocial-github-actions-tracker", "serve", "all"]
     environment:
-      GHAT_DB_HOST: postgres
-      GHAT_DB_PORT: "5432"
-      GHAT_DB_USER: ghat
-      GHAT_DB_PASSWORD: ${GHAT_DB_PASSWORD:?set GHAT_DB_PASSWORD in .env}
-      GHAT_DB_NAME: ghat
-      GHAT_DB_SSLMODE: disable
-      # Static bearer for REST. Empty disables auth (startup warns), which is
-      # only acceptable behind a trusted network.
-      GHAT_API_KEY: ${GHAT_API_KEY:-}
-      GHAT_PUBLIC_BASE_URL: https://${API_DOMAIN:?set API_DOMAIN in .env}
-      GHAT_WEBHOOK_URL: https://${API_DOMAIN:?set API_DOMAIN in .env}/webhooks/github
-      GHAT_REST_HOST: 0.0.0.0
-      GHAT_REST_PORT: "8000"
-      GHAT_WEBHOOK_HOST: 0.0.0.0
-      GHAT_WEBHOOK_PORT: "18080"
-      # TLS terminates at Caddy, so the receiver speaks plain HTTP.
-      GHAT_WEBHOOK_SSL_CERTFILE: ""
-      GHAT_WEBHOOK_SSL_KEYFILE: ""
-      # Schema and credentials are deployment steps, not boot steps.
-      GHAT_INITDB: skip
-      GHAT_LOG_LEVEL: ${GHAT_LOG_LEVEL:-INFO}
+      <<: *tracker-env
     ports:
       - "127.0.0.1:${TRACKER_REST_PORT:-8002}:8000"
       - "127.0.0.1:${TRACKER_WEBHOOK_PORT:-18080}:18080"
@@ -205,6 +212,54 @@ services:
         - |
           import urllib.request
           urllib.request.urlopen("http://127.0.0.1:8000/readyz", timeout=5)
+      interval: 15s
+      timeout: 10s
+      retries: 5
+      start_period: 30s
+    stop_grace_period: 30s
+    networks:
+      - edge
+      - backend
+
+  # ---------------------------------------------------------------------------
+  # github-actions-tracker MCP listener: the same image and environment, one
+  # entrypoint over (`serve mcp`). It is a separate process because the MCP
+  # SDK owns its own ASGI lifespan and session manager; the REST/webhook
+  # container keeps serving independently while it restarts.
+  #
+  # GHAT_RESOURCE_URL is the public URL of this MCP server. It is the resource
+  # identifier in the RFC 9728 metadata and the only basis for the SDK's
+  # Host/Origin allowlist -- without it only loopback Hosts pass and Caddy
+  # requests get 421.
+  # ---------------------------------------------------------------------------
+  tracker-mcp:
+    image: ${TRACKER_IMAGE:-registry.cn-shanghai.aliyuncs.com/vistart_public/github-actions-tracker:latest}
+    restart: unless-stopped
+    command: ["rhosocial-github-actions-tracker", "serve", "mcp"]
+    environment:
+      <<: *tracker-env
+      GHAT_MCP_HOST: 0.0.0.0
+      GHAT_MCP_PORT: "8001"
+      GHAT_RESOURCE_URL: https://${API_DOMAIN:?set API_DOMAIN in .env}/mcp
+      GHAT_MCP_SSL_CERTFILE: ""
+      GHAT_MCP_SSL_KEYFILE: ""
+    ports:
+      - "127.0.0.1:${TRACKER_MCP_PORT:-8003}:8001"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      keycloak:
+        condition: service_healthy
+    healthcheck:
+      # /healthz is the MCP app's own unauthenticated probe (served before the
+      # SDK sees the request), not the REST readiness endpoint.
+      test:
+        - CMD
+        - python
+        - -c
+        - |
+          import urllib.request
+          urllib.request.urlopen("http://127.0.0.1:8001/healthz", timeout=5)
       interval: 15s
       timeout: 10s
       retries: 5

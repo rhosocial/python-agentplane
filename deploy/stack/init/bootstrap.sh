@@ -61,7 +61,7 @@ log "initialising the tracker schema (idempotent)"
 "${COMPOSE[@]}" run --rm --no-deps tracker \
     rhosocial-github-actions-tracker-db init
 
-SERVICES=(keycloak tracker caddy)
+SERVICES=(keycloak tracker tracker-mcp caddy)
 if docker image inspect "${USER_APP_IMAGE:-rhosocial/user-app:latest}" >/dev/null 2>&1; then
     SERVICES+=(user-app)
 else
@@ -95,8 +95,10 @@ First run, once:
   4. Configure realm SMTP (Realm settings -> Email) and export the realm back
      into deploy/keycloak/realm-rhosocial.json so a replay keeps it.
   5. Create the first end user and let the forced TOTP setup run.
-  6. If APP_DOMAIN is not localhost:8000, update the user_app redirect URIs in
-     deploy/keycloak/realm-rhosocial.json, delete the realm, restart Keycloak.
+  6. If APP_DOMAIN is not localhost:8000: run
+     `APP_DOMAIN=<APP_DOMAIN> ./init/patch-realm.py`, then delete the realm in
+     the console and restart Keycloak to replay the import (see README
+     "Realm redirect URIs").
 
 Keep AUTH_DOMAIN forever: it is baked into every issued token.
 See deploy/stack/README.md for upgrades, backups and the incident runbook.

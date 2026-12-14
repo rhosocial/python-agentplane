@@ -69,8 +69,10 @@ RS256 钉定、refresh 轮转 reuse=0、TOTP 强制 defaultAction、三个 `user
 2. **user 服务的 resource/aud 名称未终拍**：scope 前缀是 `user.`，aud 占位 mapper
    写的是 `user`，而 placeholder client 用 `rhosocial.<service>` 命名——两套命名
    在 A2 落 `KeycloakIdentity` / `@requires_scope` 时统一终拍。
-3. **user_app 具体重定向 URI**：现在是 `http://localhost:8000/*` 占位；
-   U1/U2 落 REST/Web 时按实际端口修订。
+3. **user_app 具体重定向 URI**：现在是 `http://localhost:8000/*` 占位。
+   `deploy/stack/init/patch-realm.py` 按 `APP_DOMAIN` 改写 rootUrl /
+   redirectUris / webOrigins / post-logout URI（幂等），改完必须删除 realm 并
+   重启 Keycloak 重放导入；U1/U2 落 REST/Web 时再按实际端口修订。
 4. Keycloak **升级策略**（镜像 tag 滚动与 realm 导出快照节律）待部署运行期定。
 
 ## 实测期修复记录（2026-11-06 首次布置）
