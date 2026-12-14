@@ -1,0 +1,260 @@
+# deploy/stack/docker-compose.yml
+# Single-tenant identity stack: one PostgreSQL instance, Keycloak as the OIDC
+# issuer, the python-user application, the GitHub Actions tracker, and Caddy in
+# front. Configuration as code: every knob is an environment variable read from
+# .env (see .env.example); nothing secret is committed.
+#
+#   caddy ──► keycloak     AUTH_DOMAIN  (public, issuer)
+#         ──► user-app     APP_DOMAIN   (public)
+#         ──► tracker      API_DOMAIN   (public)
+#
+# Only Caddy publishes public ports (80/443). Every other port is internal to
+# the compose network or bound to 127.0.0.1 for operator access.
+#
+# The issuer URL is permanent: tokens embed
+# https://<AUTH_DOMAIN>/realms/rhosocial, so AUTH_DOMAIN must never change
+# without a coordinated migration. See README.md.
+
+name: rhosocial-identity
+
+x-postgres-env: &postgres-env
+  POSTGRES_USER: ${POSTGRES_USER:-postgres}
+  POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+  POSTGRES_DB: postgres
+  # Read only by init/postgres/01-create-databases.sh, on the first boot of an
+  # empty data volume. Changing them in .env later does NOT change them in the
+  # database; see README "Troubleshooting".
+  KEYCLOAK_DB_PASSWORD: ${KEYCLOAK_DB_PASSWORD:?set KEYCLOAK_DB_PASSWORD in .env}
+  USER_DB_PASSWORD: ${USER_DB_PASSWORD:?set USER_DB_PASSWORD in .env}
+  GHAT_DB_PASSWORD: ${GHAT_DB_PASSWORD:?set GHAT_DB_PASSWORD in .env}
+
+services:
+  # ---------------------------------------------------------------------------
+  # Shared PostgreSQL. Three databases, one login role each, created once by
+  # the init script: keycloak, user, ghat.
+  # ---------------------------------------------------------------------------
+  postgres:
+    image: postgres:18-alpine
+    container_name: rhosocial-identity-postgres
+    restart: unless-stopped
+    environment:
+      <<: *postgres-env
+    volumes:
+      # PostgreSQL 18 moved PGDATA under /var/lib/postgresql/18/docker; the
+      # image's volume root is the parent, so mount that, not .../data.
+      - pgdata:/var/lib/postgresql
+      - ./init/postgres:/docker-entrypoint-initdb.d:ro
+    ports:
+      - "127.0.0.1:${POSTGRES_PORT:-55432}:5432"
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U "${POSTGRES_USER:-postgres}" -d postgres']
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 20s
+    networks:
+      - backend
+
+  # ---------------------------------------------------------------------------
+  # Keycloak: the only OAuth 2.1 / OIDC issuer. The realm is imported from the
+  # K0 baseline in ../keycloak (config as code, replayed on first boot).
+  # ---------------------------------------------------------------------------
+  keycloak:
+    image: quay.io/keycloak/keycloak:26.8.2
+    container_name: rhosocial-identity-keycloak
+    restart: unless-stopped
+    command: ["start", "--import-realm"]
+    environment:
+      KC_BOOTSTRAP_ADMIN_USERNAME: ${KC_BOOTSTRAP_ADMIN_USERNAME:?set KC_BOOTSTRAP_ADMIN_USERNAME in .env}
+      KC_BOOTSTRAP_ADMIN_PASSWORD: ${KC_BOOTSTRAP_ADMIN_PASSWORD:?set KC_BOOTSTRAP_ADMIN_PASSWORD in .env}
+      KC_DB: postgres
+      KC_DB_URL: jdbc:postgresql://postgres:5432/keycloak
+      KC_DB_USERNAME: keycloak
+      KC_DB_PASSWORD: ${KEYCLOAK_DB_PASSWORD:?set KEYCLOAK_DB_PASSWORD in .env}
+      # The public origin is what ends up in the `iss` claim. It must equal what
+      # clients and resource servers use, forever (see README).
+      KC_HOSTNAME: https://${AUTH_DOMAIN:?set AUTH_DOMAIN in .env}
+      KC_HTTP_ENABLED: "true"
+      # Caddy sets X-Forwarded-*; Keycloak must trust them to see https.
+      KC_PROXY_HEADERS: xforwarded
+      KC_HEALTH_ENABLED: "true"
+      KC_METRICS_ENABLED: "true"
+      KC_LOG_LEVEL: ${KC_LOG_LEVEL:-info}
+    volumes:
+      - ../keycloak/realm-rhosocial.json:/opt/keycloak/data/import/realm-rhosocial.json:ro
+    ports:
+      - "127.0.0.1:${KEYCLOAK_HTTP_PORT:-8080}:8080"
+      - "127.0.0.1:${KEYCLOAK_MANAGEMENT_PORT:-9000}:9000"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    healthcheck:
+      # The image has bash but no curl/wget, so probe the management port with
+      # bash's /dev/tcp. /health/ready answers 200 only when the DB is usable.
+      test:
+        - CMD
+        - bash
+        - -c
+        - >-
+          exec 3<>/dev/tcp/127.0.0.1/9000 &&
+          printf 'GET /health/ready HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n' >&3 &&
+          grep -q '200 OK' <&3
+      interval: 10s
+      timeout: 5s
+      retries: 30
+      start_period: 120s
+    networks:
+      - edge
+      - backend
+
+  # ---------------------------------------------------------------------------
+  # python-user application (the U1/U2 app form). Until that image is
+  # published this service is the deployment contract, not a runnable image.
+  # ---------------------------------------------------------------------------
+  user-app:
+    image: ${USER_APP_IMAGE:-rhosocial/user-app:latest}
+    restart: unless-stopped
+    environment:
+      USER_DB_HOST: postgres
+      USER_DB_PORT: "5432"
+      USER_DB_NAME: user
+      USER_DB_USER: user_app
+      USER_DB_PASSWORD: ${USER_DB_PASSWORD:?set USER_DB_PASSWORD in .env}
+      # Resource-server identity: the issuer is permanent, the audience is
+      # matched verbatim ("user" is the user_app audience mapper in the realm).
+      USER_OIDC_ISSUER: https://${AUTH_DOMAIN:?set AUTH_DOMAIN in .env}/realms/rhosocial
+      USER_OIDC_AUDIENCE: user
+      USER_PUBLIC_URL: https://${APP_DOMAIN:?set APP_DOMAIN in .env}
+      # Development shortcut only; empty means "browser login via Keycloak".
+      USER_STATIC_BEARER: ${AGENTPLANE_STATIC_BEARER:-}
+      SMTP_HOST: ${SMTP_HOST:-}
+      SMTP_PORT: ${SMTP_PORT:-587}
+      SMTP_USERNAME: ${SMTP_USERNAME:-}
+      SMTP_PASSWORD: ${SMTP_PASSWORD:-}
+      SMTP_FROM: ${SMTP_FROM:-}
+      SMTP_TLS: ${SMTP_TLS:-true}
+    ports:
+      - "127.0.0.1:${USER_APP_PORT:-8000}:8000"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      keycloak:
+        condition: service_healthy
+    healthcheck:
+      # The app is built on agentplane's REST shell, whose probe paths are
+      # /livez, /readyz, /healthz and /health.
+      test:
+        - CMD
+        - python
+        - -c
+        - |
+          import urllib.request
+          urllib.request.urlopen("http://127.0.0.1:8000/healthz", timeout=5)
+      interval: 15s
+      timeout: 10s
+      retries: 5
+      start_period: 30s
+    stop_grace_period: 30s
+    networks:
+      - edge
+      - backend
+
+  # ---------------------------------------------------------------------------
+  # github-actions-tracker: REST + GitHub webhook receiver in one process.
+  # Schema is a deploy step (GHAT_INITDB=skip); init/bootstrap.sh runs it once.
+  # ---------------------------------------------------------------------------
+  tracker:
+    image: ${TRACKER_IMAGE:-registry.cn-shanghai.aliyuncs.com/vistart_public/github-actions-tracker:latest}
+    restart: unless-stopped
+    command: ["rhosocial-github-actions-tracker", "serve", "all"]
+    environment:
+      GHAT_DB_HOST: postgres
+      GHAT_DB_PORT: "5432"
+      GHAT_DB_USER: ghat
+      GHAT_DB_PASSWORD: ${GHAT_DB_PASSWORD:?set GHAT_DB_PASSWORD in .env}
+      GHAT_DB_NAME: ghat
+      GHAT_DB_SSLMODE: disable
+      # Static bearer for REST. Empty disables auth (startup warns), which is
+      # only acceptable behind a trusted network.
+      GHAT_API_KEY: ${GHAT_API_KEY:-}
+      GHAT_PUBLIC_BASE_URL: https://${API_DOMAIN:?set API_DOMAIN in .env}
+      GHAT_WEBHOOK_URL: https://${API_DOMAIN:?set API_DOMAIN in .env}/webhooks/github
+      GHAT_REST_HOST: 0.0.0.0
+      GHAT_REST_PORT: "8000"
+      GHAT_WEBHOOK_HOST: 0.0.0.0
+      GHAT_WEBHOOK_PORT: "18080"
+      # TLS terminates at Caddy, so the receiver speaks plain HTTP.
+      GHAT_WEBHOOK_SSL_CERTFILE: ""
+      GHAT_WEBHOOK_SSL_KEYFILE: ""
+      # Schema and credentials are deployment steps, not boot steps.
+      GHAT_INITDB: skip
+      GHAT_LOG_LEVEL: ${GHAT_LOG_LEVEL:-INFO}
+    ports:
+      - "127.0.0.1:${TRACKER_REST_PORT:-8002}:8000"
+      - "127.0.0.1:${TRACKER_WEBHOOK_PORT:-18080}:18080"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      keycloak:
+        condition: service_healthy
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - |
+          import urllib.request
+          urllib.request.urlopen("http://127.0.0.1:8000/readyz", timeout=5)
+      interval: 15s
+      timeout: 10s
+      retries: 5
+      start_period: 30s
+    stop_grace_period: 30s
+    networks:
+      - edge
+      - backend
+
+  # ---------------------------------------------------------------------------
+  # Caddy: TLS termination and automatic ACME. The only service with public
+  # ports. No depends_on: it starts immediately and answers 502 until its
+  # upstreams are up, which is friendlier than blocking the whole stack on one
+  # unhealthy app.
+  # ---------------------------------------------------------------------------
+  caddy:
+    image: caddy:2.11-alpine
+    container_name: rhosocial-identity-caddy
+    restart: unless-stopped
+    environment:
+      APP_DOMAIN: ${APP_DOMAIN:?set APP_DOMAIN in .env}
+      AUTH_DOMAIN: ${AUTH_DOMAIN:?set AUTH_DOMAIN in .env}
+      API_DOMAIN: ${API_DOMAIN:?set API_DOMAIN in .env}
+      ACME_EMAIL: ${ACME_EMAIL:-}
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    healthcheck:
+      # The admin API is enabled on loopback by default; this proves the
+      # process is serving, not just that the binary exists.
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:2019/config/"]
+      interval: 30s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+    networks:
+      - edge
+
+networks:
+  # Caddy lives here; app services join it to be reachable from the proxy.
+  edge:
+  # Database and internal service-to-service traffic; never published.
+  backend:
+
+volumes:
+  pgdata:
+  caddy_data:
+  caddy_config:

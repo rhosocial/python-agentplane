@@ -1,0 +1,74 @@
+# deploy/stack/Caddyfile
+#
+# TLS termination and automatic HTTPS for the identity stack. Caddy is the
+# only public listener; every upstream is a compose service on the internal
+# network.
+#
+# Environment (set by docker-compose.yml from .env):
+#   APP_DOMAIN   python-user app        -> user-app:8000
+#   AUTH_DOMAIN  Keycloak issuer       -> keycloak:8080
+#   API_DOMAIN   github-actions-tracker -> tracker:8000 / :18080
+#   ACME_EMAIL   ACME account address
+#
+# AUTH_DOMAIN is permanent. Keycloak publishes
+# https://<AUTH_DOMAIN>/realms/rhosocial as the issuer, and every token carries
+# it. Renaming the host invalidates all issued tokens.
+{
+	email {$ACME_EMAIL}
+	# While testing DNS or firewall changes, use the staging CA to avoid the
+	# production rate limits, then remove the line and restart Caddy:
+	# acme_ca https://acme-staging-v02.api.letsencrypt.org/directory
+}
+
+# ---------------------------------------------------------------------------
+# Issuer: Keycloak
+# ---------------------------------------------------------------------------
+{$AUTH_DOMAIN} {
+	reverse_proxy keycloak:8080
+}
+
+# ---------------------------------------------------------------------------
+# python-user application
+# ---------------------------------------------------------------------------
+{$APP_DOMAIN} {
+	reverse_proxy user-app:8000
+}
+
+# ---------------------------------------------------------------------------
+# github-actions-tracker
+# ---------------------------------------------------------------------------
+{$API_DOMAIN} {
+	# GitHub delivers webhooks here. The HMAC covers the raw body, so the
+	# proxy must not rewrite or re-encode it; Caddy streams it untouched.
+	handle /webhooks/* {
+		reverse_proxy tracker:18080
+	}
+
+	# REST (and, when the tracker's MCP listener is added as a second
+	# service, /mcp/* can be routed there in the same way).
+	handle {
+		reverse_proxy tracker:8000
+	}
+}
+
+# ---------------------------------------------------------------------------
+# Local runs, no TLS (commented)
+# ---------------------------------------------------------------------------
+# For a laptop run, comment out the three site blocks above and uncomment
+# these. No ACME, no public DNS, no certificate warnings -- and no automatic
+# HTTPS, since these are explicit http:// addresses.
+#
+# For a working browser login in this mode, add an override file that sets
+#   services.keycloak.environment.KC_HOSTNAME: http://localhost:8082
+# and point the realm's user_app redirect URIs at http://localhost:8081. The
+# production issuer in .env stays untouched.
+#
+# http://localhost:8081 {
+# 	reverse_proxy user-app:8000
+# }
+# http://localhost:8082 {
+# 	reverse_proxy keycloak:8080
+# }
+# http://localhost:8083 {
+# 	reverse_proxy tracker:8000
+# }
