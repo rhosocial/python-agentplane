@@ -9,6 +9,7 @@ makes redemption require the same subject the link was issued for.
 
 from __future__ import annotations
 
+import math
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -142,6 +143,51 @@ class DelegatedStateInput:
             "type": "object",
             "required": ["token"],
             "properties": {"token": {"type": "string"}},
+        }
+
+
+class DelegatedWaitInput:
+    """Input of the wait tool: the link uuid plus a bounded timeout."""
+
+    def __init__(self, token: str, timeout: float = DEFAULT_WAIT_SECONDS) -> None:
+        self.token = token
+        self.timeout = timeout
+
+    @classmethod
+    def from_protocol_data(cls, raw: Mapping[str, Any]) -> DelegatedWaitInput:
+        token = raw.get("token")
+        if not token:
+            raise ValidationError("token is required", details={"field": "token"})
+        raw_timeout = raw.get("timeout")
+        if raw_timeout is None:
+            return cls(str(token))
+        try:
+            timeout = float(raw_timeout)
+        except (TypeError, ValueError) as exc:
+            raise ValidationError(
+                "timeout must be a number of seconds", details={"field": "timeout"}
+            ) from exc
+        if not math.isfinite(timeout) or timeout < 0:
+            raise ValidationError(
+                "timeout must be a non-negative number of seconds",
+                details={"field": "timeout"},
+            )
+        return cls(str(token), timeout)
+
+    @classmethod
+    def protocol_schema(cls) -> dict[str, Any]:
+        return {
+            "type": "object",
+            "required": ["token"],
+            "properties": {
+                "token": {"type": "string", "description": "delegated link uuid"},
+                "timeout": {
+                    "type": "number",
+                    "minimum": 0,
+                    "default": DEFAULT_WAIT_SECONDS,
+                    "description": "maximum seconds to wait for redemption",
+                },
+            },
         }
 
 

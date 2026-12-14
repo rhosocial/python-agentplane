@@ -81,10 +81,17 @@ class AsyncApplication:
 
         mount(self, server)
 
-    def mount_web(self, app: Any, *, delegated: Any = None, csrf: Any = None) -> None:
+    def mount_web(
+        self,
+        app: Any,
+        *,
+        delegated: Any = None,
+        csrf: Any = None,
+        templates: Any = None,
+    ) -> None:
         from ..shell.web.fastapi import mount
 
-        mount(self, app, delegated=delegated, csrf=csrf)
+        mount(self, app, delegated=delegated, csrf=csrf, templates=templates)
 
     def mount_async_cli(self, shell: Any) -> None:
         shell.register(self)

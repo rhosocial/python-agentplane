@@ -57,6 +57,7 @@ from .security.delegated.base import (
     DelegatedIssueInput,
     DelegatedLink,
     DelegatedStateInput,
+    DelegatedWaitInput,
     Delegation,
     DelegationResult,
     UsageEntry,
@@ -138,6 +139,10 @@ _LAZY: dict[str, tuple[str, str]] = {
         "security.delegated.actions.async_",
         "async_delegated_link_specs",
     ),
+    "async_delegated_mcp_specs": (
+        "security.delegated.actions.async_",
+        "async_delegated_mcp_specs",
+    ),
     "SurfaceForwarder": ("application.sync", "SurfaceForwarder"),
     "AsyncSurfaceForwarder": ("application.async_", "AsyncSurfaceForwarder"),
 }
@@ -207,6 +212,7 @@ __all__ = [
     "DelegatedIssueInput",
     "DelegatedLink",
     "DelegatedStateInput",
+    "DelegatedWaitInput",
     "Delegation",
     "DelegationResult",
     "UsageEntry",

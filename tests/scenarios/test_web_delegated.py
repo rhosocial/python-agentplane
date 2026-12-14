@@ -26,6 +26,7 @@ from rhosocial.agentplane import (
     AuditConfig,
     InMemoryDelegatedLinkStore,
     InMemoryUserDirectory,
+    PermissionDenied,
     Principal,
     UsageEntry,
     WebBinding,
@@ -97,7 +98,7 @@ def _usage() -> UsageEntry:
     )
 
 
-def _sync_app() -> Flask:
+def _sync_app(step_up: Any = None) -> Flask:
     CARD_CALLS.clear()
     AUDITS.clear()
     SAVED.clear()
@@ -153,14 +154,16 @@ def _sync_app() -> Flask:
             "web": rest_surface(),
         },
     )
-    pages = DelegatedPages(store, application.forwarder(), url_prefix="/auth/delegated")
+    pages = DelegatedPages(
+        store, application.forwarder(), url_prefix="/auth/delegated", step_up=step_up
+    )
     app = Flask(__name__)
     application.mount_rest(app)
     application.mount_web(app, delegated=pages)
     return app
 
 
-def _async_app() -> FastAPI:
+def _async_app(step_up: Any = None) -> FastAPI:
     CARD_CALLS.clear()
     AUDITS.clear()
     SAVED.clear()
@@ -194,7 +197,9 @@ def _async_app() -> FastAPI:
             "target": arest_surface(audit=AuditConfig(sink=_sink)),
         },
     )
-    pages = AsyncDelegatedPages(store, application.forwarder(), url_prefix="/auth/delegated")
+    pages = AsyncDelegatedPages(
+        store, application.forwarder(), url_prefix="/auth/delegated", step_up=step_up
+    )
     app = FastAPI()
     application.mount_rest(app)
     application.mount_web(app, delegated=pages)
@@ -288,6 +293,49 @@ def test_flask_web_action_and_csrf() -> None:
     accepted = client.post("/card/save", data={"csrf_token": csrf, "value": "x"})
     assert accepted.status_code == 200
     assert SAVED == [{"csrf_token": csrf, "value": "x"}]
+
+
+def _body(response: Any) -> str:
+    return response.get_data(as_text=True) if hasattr(response, "get_data") else response.text
+
+
+def _assert_step_up_refuses_once_then_accepts(client: Any) -> None:
+    token = _issue(client)
+    csrf = _csrf(_body(client.get(f"/auth/delegated/{token}")))
+
+    refused = client.post(f"/auth/delegated/{token}", data={"csrf_token": csrf})
+    assert refused.status_code == 403
+    assert CARD_CALLS == []
+    assert _state(client, token) == "pending"
+
+    accepted = client.post(f"/auth/delegated/{token}", data={"csrf_token": csrf})
+    assert accepted.status_code == 200
+    assert CARD_CALLS == [{"who": "alice", "card": "4111"}]
+    assert _state(client, token) == "redeemed"
+
+
+def test_flask_step_up_refuses_once_then_accepts() -> None:
+    attempts: list[int] = []
+
+    def step_up(ctx: ActionContext) -> None:
+        attempts.append(1)
+        if len(attempts) == 1:
+            raise PermissionDenied("stronger authentication required")
+
+    _assert_step_up_refuses_once_then_accepts(_sync_app(step_up=step_up).test_client())
+    assert len(attempts) == 2
+
+
+def test_fastapi_step_up_refuses_once_then_accepts() -> None:
+    attempts: list[int] = []
+
+    async def step_up(ctx: ActionContext) -> None:
+        attempts.append(1)
+        if len(attempts) == 1:
+            raise PermissionDenied("stronger authentication required")
+
+    _assert_step_up_refuses_once_then_accepts(TestClient(_async_app(step_up=step_up)))
+    assert len(attempts) == 2
 
 
 def test_fastapi_full_flow() -> None:

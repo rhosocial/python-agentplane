@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import inspect
 import logging
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from fastapi import FastAPI, Request, Response
 
@@ -24,6 +24,9 @@ from ..rest.errors import status_for
 from .base import Page, payload_page
 from .pages.async_ import AsyncDelegatedPages
 
+if TYPE_CHECKING:
+    from jinja2 import Environment
+
 logger = logging.getLogger("rhosocial.agentplane.web.fastapi")
 
 
@@ -33,8 +36,14 @@ def mount(
     *,
     delegated: AsyncDelegatedPages | None = None,
     csrf: CsrfConfig | None = None,
+    templates: Environment | None = None,
 ) -> None:
-    """Register delegated pages and ``spec.web`` actions on a FastAPI app."""
+    """Register delegated pages and ``spec.web`` actions on a FastAPI app.
+
+    ``templates`` mirrors the Flask adapter's ``app.jinja_env``: when a
+    ``WebBinding`` declares a template that the environment knows, the action's
+    payload is rendered through it; otherwise the generic payload page is used.
+    """
     if not inspect.iscoroutinefunction(getattr(application, "dispatch", None)):
         raise TypeError("FastAPI web shell requires an AsyncApplication")
 
@@ -48,7 +57,7 @@ def mount(
             continue
         app.add_api_route(
             spec.web.path,
-            _make_view(application, spec, config),
+            _make_view(application, spec, config, templates),
             methods=[spec.web.method],
             name=f"agentplane_web_{spec.id}",
         )
@@ -88,7 +97,12 @@ def mount_delegated_pages(
     )
 
 
-def _make_view(application: AsyncApplication, spec: Any, config: CsrfConfig) -> Any:
+def _make_view(
+    application: AsyncApplication,
+    spec: Any,
+    config: CsrfConfig,
+    templates: Environment | None,
+) -> Any:
     async def view(request: Request) -> Response:
         form = await _form(request)
         raw = {**request.query_params, **form, **request.path_params}
@@ -129,7 +143,7 @@ def _make_view(application: AsyncApplication, spec: Any, config: CsrfConfig) -> 
                 payload_page(exc.code, exc.as_dict(), status=status_for(exc)),
             )
 
-        page = _render(spec, result)
+        page = _render(spec, result, templates)
         response = _to_response(page)
         if issued is not None:
             response.headers.append("set-cookie", cookie_header(config, issued))
@@ -143,8 +157,12 @@ async def _form(request: Request) -> dict[str, str]:
     return {key: str(value) for key, value in form.items()}
 
 
-def _render(spec: Any, result: Any) -> Page:
+def _render(spec: Any, result: Any, templates: Environment | None) -> Page:
     payload = render_view(result)
+    template = spec.web.template if spec.web is not None else None
+    if template and templates is not None and template in templates.list_templates():
+        context = dict(payload) if isinstance(payload, dict) else {"data": payload}
+        return Page(body=templates.get_template(template).render(**context))
     return payload_page(spec.id, payload)
 
 

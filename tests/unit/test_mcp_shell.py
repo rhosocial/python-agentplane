@@ -54,6 +54,21 @@ class _SensitiveInput:
         }
 
 
+class _OpenInput:
+    @classmethod
+    def from_protocol_data(cls, raw: dict):
+        return dict(raw)
+
+    @classmethod
+    def protocol_schema(cls) -> dict:
+        return {
+            "type": "object",
+            "required": ["purpose"],
+            "properties": {"purpose": {"type": "string"}},
+            "additionalProperties": True,
+        }
+
+
 def _spec(*, tool: str = "echo", sensitive: frozenset[str] = frozenset()) -> ActionSpec:
     return ActionSpec(
         id="echo",
@@ -115,6 +130,26 @@ async def test_tool_calls_through_action() -> None:
     tool = server._tool_manager.get_tool("echo")
     assert tool is not None
     assert await tool.fn(v="x") == {"v": "x"}
+
+
+async def test_additional_properties_reach_the_action() -> None:
+    server = MCPServer("test")
+    spec = ActionSpec(
+        id="open",
+        action=_Echo(),
+        track="async",
+        input=_OpenInput,
+        credential="none",
+        surfaces=frozenset({"mcp"}),
+        mcp=McpBinding(tool="open"),
+    )
+    _app(spec).mount_mcp(server)
+    tool = server._tool_manager.get_tool("open")
+    assert tool is not None
+
+    arguments = tool.fn_metadata.validate_arguments({"purpose": "x", "card": "4111"})
+
+    assert arguments == {"purpose": "x", "card": "4111"}
 
 
 async def test_missing_input_maps_to_tool_error() -> None:

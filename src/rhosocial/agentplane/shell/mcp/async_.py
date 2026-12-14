@@ -18,7 +18,7 @@ from mcp.server.mcpserver.exceptions import ToolError
 from mcp.server.mcpserver.tools.base import Tool
 from mcp.server.mcpserver.utilities.func_metadata import ArgModelBase, FuncMetadata
 from mcp_types import ToolAnnotations
-from pydantic import Field, create_model
+from pydantic import ConfigDict, Field, create_model
 
 from ...actions import ActionSpec, McpBinding
 from ...application.async_ import AsyncApplication
@@ -167,6 +167,24 @@ def _tool_schema(spec: ActionSpec, mcp: McpBinding) -> dict[str, Any]:
     return schema
 
 
+class _OpenArgs(ArgModelBase):
+    """Arg model for schemas that allow additional properties.
+
+    The SDK validates raw arguments against this model and then asks for
+    ``model_dump_one_level()``; undeclared fields live in Pydantic's extras,
+    which that method would drop. Keep them so a tool whose input schema says
+    ``additionalProperties: true`` actually receives the extra arguments.
+    """
+
+    model_config = ConfigDict(arbitrary_types_allowed=True, extra="allow")
+
+    def model_dump_one_level(self) -> dict[str, Any]:
+        kwargs = super().model_dump_one_level()
+        for name, value in (self.__pydantic_extra__ or {}).items():
+            kwargs.setdefault(name, value)
+        return kwargs
+
+
 def _args_model(schema: dict[str, Any]) -> type[ArgModelBase]:
     fields: dict[str, Any] = {}
     required = set(schema.get("required", []))
@@ -185,7 +203,8 @@ def _args_model(schema: dict[str, Any]) -> type[ArgModelBase]:
         else:
             default = prop.get("default")
         fields[name] = (annotation, Field(default, description=prop.get("description")))
-    return create_model("AgentplaneToolArgs", __base__=ArgModelBase, **fields)
+    base = _OpenArgs if schema.get("additionalProperties") else ArgModelBase
+    return create_model("AgentplaneToolArgs", __base__=base, **fields)
 
 
 def _annotations(spec: ActionSpec, mcp: McpBinding) -> ToolAnnotations | None:

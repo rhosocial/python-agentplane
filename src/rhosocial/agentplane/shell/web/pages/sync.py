@@ -9,16 +9,21 @@ until redeemed; after that both GET and POST answer 410.
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from typing import Any
 
 from ....context import ActionContext
+from ....errors import AgentplaneError
 from ....security.csrf.base import CsrfConfig, check, cookie_header
 from ....security.delegated.base import LinkForwarder, map_params
 from ....security.delegated.store.sync import DelegatedLinkStore
+from ...rest.errors import status_for
 from ..base import Page, environment, pretty, render_page
 
 INVALID_STATUS = 410
+
+#: Optional stronger-authentication hook run before redemption.
+StepUp = Callable[[ActionContext], None]
 
 
 class DelegatedPages:
@@ -31,11 +36,13 @@ class DelegatedPages:
         *,
         csrf: CsrfConfig | None = None,
         url_prefix: str = "/auth/delegated",
+        step_up: StepUp | None = None,
     ) -> None:
         self.store = store
         self.forwarder = forwarder
         self.csrf = csrf or CsrfConfig()
         self.url_prefix = url_prefix.rstrip("/")
+        self.step_up = step_up
         self._env = environment()
 
     # --- GET ---------------------------------------------------------------
@@ -77,6 +84,16 @@ class DelegatedPages:
             )
         context = ctx or ActionContext()
         context.transport.setdefault("name", "web")
+        if self.step_up is not None:
+            try:
+                self.step_up(context)
+            except AgentplaneError as exc:
+                return render_page(
+                    self._env,
+                    "delegated_forbidden.html",
+                    status=status_for(exc),
+                    message=str(exc),
+                )
         delegation = self.store.redeem(token, subject=_subject(context))
         if delegation is None or delegation.usage is None:
             return self._invalid()
