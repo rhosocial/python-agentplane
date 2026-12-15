@@ -168,6 +168,11 @@ services:
       USER_OIDC_CLIENT_ID: user_app
       USER_OIDC_REDIRECT_URI: ${PUBLIC_SCHEME:-https}://${APP_DOMAIN:?set APP_DOMAIN in .env}/auth/callback
       USER_SESSION_SECRET: ${USER_SESSION_SECRET:?set USER_SESSION_SECRET in .env}
+      # Optional service account for disabling Keycloak users and revoking
+      # their sessions when the local account is disabled.
+      USER_KEYCLOAK_ADMIN_CLIENT_ID: ${USER_KEYCLOAK_ADMIN_CLIENT_ID:-}
+      USER_KEYCLOAK_ADMIN_CLIENT_SECRET: ${USER_KEYCLOAK_ADMIN_CLIENT_SECRET:-}
+      USER_KEYCLOAK_ADMIN_REALM: rhosocial
       USER_SESSION_COOKIE: RHOSOCIAL_SESSION
       USER_ACCESS_COOKIE: RHOSOCIAL_ACCESS
       USER_SESSION_SECURE: ${USER_SESSION_SECURE:-true}
