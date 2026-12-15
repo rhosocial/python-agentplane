@@ -10,11 +10,10 @@
 
 ```bash
 # 1) 准备凭据（.env 已被 .gitignore 忽略，不会入库）
-cp .env.example .env   # 然后改掉 bootstrap admin 的 change-me-now
-                       # （DB 段默认即 postgres_exts_18 场景值，无需改）
+cp .env.example .env   # 然后改掉 bootstrap admin 与数据库两段的占位值
 
-# 2) 确保后端数据库存在（已建好，2026-11-06；幂等重建如下）
-#    在 db-dev-1-n.rho.im:17689 上执行：
+# 2) 确保后端数据库存在（幂等重建如下）
+#    在你的 PostgreSQL 实例上执行：
 #    CREATE DATABASE "keycloak" ENCODING 'UTF8' TEMPLATE template0;  -- 若已存在则跳过
 
 # 3) 启动（导入 rhosocial realm）
@@ -62,10 +61,11 @@ RS256 钉定、refresh 轮转 reuse=0、TOTP 强制 defaultAction、三个 `user
 
 ## 已知偏离 / 待终拍事项（在收敛时处理，勿静默改）
 
-1. 后端 = **共享实例 `postgres_exts_18`**（`db-dev-1-n.rho.im:17689`，即
+1. 后端 = **共享 PostgreSQL 实例**（`postgres_exts_18` 场景，即
    `python-activerecord-postgres tests/config/postgres_scenarios.yaml`
    的场景之一），独立数据库 `keycloak` 与家族库（`github_actions_tracker`、
-   `schedule_manager_db`）并排。compose 自此**不自带数据库容器**。
+   `schedule_manager_db`）并排。compose 自此**不自带数据库容器**；连接坐标只写在
+   本地 `.env` 里，示例文件用占位值。
 2. **user 服务的 resource/aud 名称未终拍**：scope 前缀是 `user.`，aud 占位 mapper
    写的是 `user`，而 placeholder client 用 `rhosocial.<service>` 命名——两套命名
    在 A2 落 `KeycloakIdentity` / `@requires_scope` 时统一终拍。
