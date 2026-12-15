@@ -46,14 +46,21 @@ class AsyncDelegatedPages:
 
     # --- GET ---------------------------------------------------------------
 
-    async def view(self, token: str, *, csrf_cookie: str | None = None) -> Page:
+    def _environment_for(self, locale: str) -> Any:
+        """The template environment for one locale (applications may override)."""
+        return self._env
+
+    async def view(
+        self, token: str, *, csrf_cookie: str | None = None, locale: str = "en"
+    ) -> Page:
+        environment = self._environment_for(locale)
         delegation = await self.store.check(token)
         if delegation is None:
-            return self._invalid()
+            return self._invalid(locale)
         csrf_token = csrf_cookie or self.csrf.issue()
         headers = {} if csrf_cookie else {"Set-Cookie": cookie_header(self.csrf, csrf_token)}
         return render_page(
-            self._env,
+            environment,
             "delegated_view.html",
             headers=headers,
             purpose=delegation.purpose,
@@ -62,6 +69,7 @@ class AsyncDelegatedPages:
             form_path=f"{self.url_prefix}/{token}",
             csrf_field=self.csrf.form_field,
             csrf_token=csrf_token,
+            locale=locale,
         )
 
     # --- POST --------------------------------------------------------------
@@ -73,13 +81,16 @@ class AsyncDelegatedPages:
         form: Mapping[str, str],
         csrf_cookie: str | None,
         ctx: ActionContext | None = None,
+        locale: str = "en",
     ) -> Page:
+        environment = self._environment_for(locale)
         if not check(self.csrf, method="POST", cookie=csrf_cookie, form=form):
             return render_page(
-                self._env,
+                environment,
                 "delegated_forbidden.html",
                 status=403,
                 message="CSRF token missing or mismatched.",
+                locale=locale,
             )
         context = ctx or ActionContext()
         context.transport.setdefault("name", "web")
@@ -88,29 +99,32 @@ class AsyncDelegatedPages:
                 await self.step_up(context)
             except AgentplaneError as exc:
                 return render_page(
-                    self._env,
+                    environment,
                     "delegated_forbidden.html",
                     status=status_for(exc),
                     message=str(exc),
+                    locale=locale,
                 )
         delegation = await self.store.redeem(token, subject=_subject(context))
         if delegation is None or delegation.usage is None:
-            return self._invalid()
+            return self._invalid(locale)
         params = map_params(delegation.usage, delegation, context)
         result = await self.forwarder.forward(delegation.usage.target, context, params)
         return render_page(
-            self._env,
+            environment,
             "delegated_done.html",
             purpose=delegation.purpose,
             result=pretty(result),
+            locale=locale,
         )
 
-    def _invalid(self) -> Page:
+    def _invalid(self, locale: str = "en") -> Page:
         return render_page(
-            self._env,
+            self._environment_for(locale),
             "delegated_invalid.html",
             status=INVALID_STATUS,
             message="This link is invalid, expired or already used.",
+            locale=locale,
         )
 
 
