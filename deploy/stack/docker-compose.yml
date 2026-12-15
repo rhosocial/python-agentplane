@@ -55,6 +55,8 @@ x-tracker-env: &tracker-env
   # Where an anonymous browser goes to obtain a fresh session. Point this at
   # user-app's /auth/continue; empty keeps anonymous pages anonymous.
   GHAT_LOGIN_URL: ${TRACKER_LOGIN_URL:-}
+  # Shared secret for the user-app to push local enable/disable changes.
+  GHAT_DIRECTORY_SYNC_TOKEN: ${GHAT_DIRECTORY_SYNC_TOKEN:-}
   # One consumer only; the webhook service turns it on below.
   GHAT_CAPTURE_WORKER_ENABLED: "0"
   GHAT_REST_HOST: 0.0.0.0
@@ -173,6 +175,8 @@ services:
       USER_KEYCLOAK_ADMIN_CLIENT_ID: ${USER_KEYCLOAK_ADMIN_CLIENT_ID:-}
       USER_KEYCLOAK_ADMIN_CLIENT_SECRET: ${USER_KEYCLOAK_ADMIN_CLIENT_SECRET:-}
       USER_KEYCLOAK_ADMIN_REALM: rhosocial
+      USER_TRACKER_SYNC_URL: ${TRACKER_SYNC_URL:-}
+      USER_TRACKER_SYNC_TOKEN: ${GHAT_DIRECTORY_SYNC_TOKEN:-}
       USER_SESSION_COOKIE: RHOSOCIAL_SESSION
       USER_ACCESS_COOKIE: RHOSOCIAL_ACCESS
       USER_SESSION_SECURE: ${USER_SESSION_SECURE:-true}
