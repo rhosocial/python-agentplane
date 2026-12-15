@@ -52,6 +52,9 @@ x-tracker-env: &tracker-env
   # APP_DOMAIN with the user-facing app so the session cookie is readable.
   # Leave empty (single-user, no web listener) and no delegated tools appear.
   GHAT_DELEGATED_WEB_URL: ${TRACKER_DELEGATED_WEB_URL:-}
+  # Where an anonymous browser goes to obtain a fresh session. Point this at
+  # user-app's /auth/continue; empty keeps anonymous pages anonymous.
+  GHAT_LOGIN_URL: ${TRACKER_LOGIN_URL:-}
   # One consumer only; the webhook service turns it on below.
   GHAT_CAPTURE_WORKER_ENABLED: "0"
   GHAT_REST_HOST: 0.0.0.0

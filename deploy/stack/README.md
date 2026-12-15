@@ -238,6 +238,7 @@ TRACKER_WEB_PORT=8085
 TRACKER_MCP_PORT=8086
 USER_SESSION_SECURE=false
 TRACKER_DELEGATED_WEB_URL=http://<local-host>:8085
+TRACKER_LOGIN_URL=http://<local-host>:8081/auth/continue
 ```
 
 Set `KC_HOSTNAME=http://<local-host>:8082` for Keycloak and run
@@ -271,7 +272,9 @@ only the listener variables differ. `tracker-webhook` is the one process with
 `https://<APP_DOMAIN>` for full-stack; leave it empty when there is no web
 listener, and no delegated tools appear). `tracker-web` reads the user-app's
 `RHOSOCIAL_ACCESS` cookie (the Keycloak access token); the user-app's own
-`RHOSOCIAL_SESSION` HMAC cookie is not verifiable here.
+`RHOSOCIAL_SESSION` HMAC cookie is not verifiable here. `GHAT_LOGIN_URL` points
+at the user-app's `/auth/continue`; an anonymous browser is sent there with a
+`next` target, and the user-app refreshes the access token before returning.
 
 Each listener owns its own database pool (`GHAT_POOL_MAX`, default 10). Size
 the sum of the four against PostgreSQL's `max_connections`; a mixed
