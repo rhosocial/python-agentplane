@@ -455,8 +455,8 @@
       "protocolMappers": []
     },
     {
-      "name": "user.users:manage",
-      "description": "user service: write users/tenants/roles (identity management plane)",
+      "name": "user.users:write",
+      "description": "user service: create, enable, disable and edit users",
       "protocol": "openid-connect",
       "attributes": {
         "include.in.token.scope": "true",
@@ -465,8 +465,58 @@
       "protocolMappers": []
     },
     {
-      "name": "user.audit:read",
-      "description": "user service: read the audit trail (read-only, delegated pages)",
+      "name": "user.groups:read",
+      "description": "user service: read groups and memberships",
+      "protocol": "openid-connect",
+      "attributes": {
+        "include.in.token.scope": "true",
+        "display.on.consent.screen": "false"
+      },
+      "protocolMappers": []
+    },
+    {
+      "name": "user.groups:write",
+      "description": "user service: create and edit groups",
+      "protocol": "openid-connect",
+      "attributes": {
+        "include.in.token.scope": "true",
+        "display.on.consent.screen": "false"
+      },
+      "protocolMappers": []
+    },
+    {
+      "name": "user.groups:admin",
+      "description": "user service: administer a specific group (with a relation tuple)",
+      "protocol": "openid-connect",
+      "attributes": {
+        "include.in.token.scope": "true",
+        "display.on.consent.screen": "false"
+      },
+      "protocolMappers": []
+    },
+    {
+      "name": "user.roles:write",
+      "description": "user service: assign and revoke roles",
+      "protocol": "openid-connect",
+      "attributes": {
+        "include.in.token.scope": "true",
+        "display.on.consent.screen": "false"
+      },
+      "protocolMappers": []
+    },
+    {
+      "name": "user.permissions:read",
+      "description": "user service: read the permission catalogue",
+      "protocol": "openid-connect",
+      "attributes": {
+        "include.in.token.scope": "true",
+        "display.on.consent.screen": "false"
+      },
+      "protocolMappers": []
+    },
+    {
+      "name": "user.audits:read",
+      "description": "user service: read the audit trail",
       "protocol": "openid-connect",
       "attributes": {
         "include.in.token.scope": "true",
@@ -545,6 +595,36 @@
       "protocolMappers": []
     },
     {
+      "name": "ghat.credentials:write",
+      "description": "github-actions-tracker: rotate one's own stored PAT",
+      "protocol": "openid-connect",
+      "attributes": {
+        "include.in.token.scope": "true",
+        "display.on.consent.screen": "false"
+      },
+      "protocolMappers": []
+    },
+    {
+      "name": "ghat.repos:write",
+      "description": "github-actions-tracker: register or unregister one's own repository access",
+      "protocol": "openid-connect",
+      "attributes": {
+        "include.in.token.scope": "true",
+        "display.on.consent.screen": "false"
+      },
+      "protocolMappers": []
+    },
+    {
+      "name": "ghat.delegated:read",
+      "description": "github-actions-tracker: observe a delegated link's public state",
+      "protocol": "openid-connect",
+      "attributes": {
+        "include.in.token.scope": "true",
+        "display.on.consent.screen": "false"
+      },
+      "protocolMappers": []
+    },
+    {
       "name": "ghat.webhooks:deliver",
       "description": "github-actions-tracker: verified GitHub webhook delivery",
       "protocol": "openid-connect",
@@ -564,8 +644,13 @@
   ],
   "defaultOptionalClientScopes": [
     "user.users:read",
-    "user.users:manage",
-    "user.audit:read",
+    "user.users:write",
+    "user.groups:read",
+    "user.groups:write",
+    "user.groups:admin",
+    "user.roles:write",
+    "user.permissions:read",
+    "user.audits:read",
     "ghat.status:read",
     "ghat.repos:read",
     "ghat.runs:read",
@@ -573,6 +658,9 @@
     "ghat.logs:read",
     "ghat.runs:write",
     "ghat.admin:admin",
+    "ghat.credentials:write",
+    "ghat.repos:write",
+    "ghat.delegated:read",
     "ghat.webhooks:deliver"
   ],
   "clients": [
@@ -605,17 +693,33 @@
       ],
       "optionalClientScopes": [
         "user.users:read",
-        "user.users:manage",
-        "user.audit:read"
+        "user.users:write",
+        "user.groups:read",
+        "user.groups:write",
+        "user.groups:admin",
+        "user.roles:write",
+        "user.permissions:read",
+        "user.audits:read"
       ],
       "protocolMappers": [
         {
           "name": "aud - user service resource",
           "protocol": "openid-connect",
-          "protocolMapper": "oidc-audience-mapping",
+          "protocolMapper": "oidc-audience-mapper",
           "consentRequired": false,
           "config": {
             "included.client.audience": "user",
+            "id.token.claim": "false",
+            "access.token.claim": "true"
+          }
+        },
+        {
+          "name": "aud - github-actions-tracker resource",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-audience-mapper",
+          "consentRequired": false,
+          "config": {
+            "included.custom.audience": "ghat",
             "id.token.claim": "false",
             "access.token.claim": "true"
           }

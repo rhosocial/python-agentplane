@@ -42,8 +42,18 @@ x-tracker-env: &tracker-env
   # Static bearer for REST and MCP. Empty disables auth (startup warns), which
   # is only acceptable behind a trusted network.
   GHAT_API_KEY: ${GHAT_API_KEY:-}
-  GHAT_PUBLIC_BASE_URL: https://${API_DOMAIN:?set API_DOMAIN in .env}
-  GHAT_WEBHOOK_URL: https://${API_DOMAIN:?set API_DOMAIN in .env}/webhooks/github
+  GHAT_PUBLIC_BASE_URL: ${PUBLIC_SCHEME:-https}://${API_DOMAIN:?set API_DOMAIN in .env}
+  GHAT_WEBHOOK_URL: ${PUBLIC_SCHEME:-https}://${API_DOMAIN:?set API_DOMAIN in .env}/webhooks/github
+  # OAuth mode for the browser listener. The realm is the same one Keycloak
+  # imports; the audience is this resource server.
+  GHAT_OAUTH_ISSUER: ${PUBLIC_SCHEME:-https}://${AUTH_DOMAIN:?set AUTH_DOMAIN in .env}/realms/rhosocial
+  GHAT_OAUTH_AUDIENCE: ${TRACKER_OAUTH_AUDIENCE:-ghat}
+  # Links issued by the MCP listener point at the web listener, which shares
+  # APP_DOMAIN with the user-facing app so the session cookie is readable.
+  # Leave empty (single-user, no web listener) and no delegated tools appear.
+  GHAT_DELEGATED_WEB_URL: ${TRACKER_DELEGATED_WEB_URL:-}
+  # One consumer only; the webhook service turns it on below.
+  GHAT_CAPTURE_WORKER_ENABLED: "0"
   GHAT_REST_HOST: 0.0.0.0
   GHAT_REST_PORT: "8000"
   GHAT_WEBHOOK_HOST: 0.0.0.0
@@ -72,7 +82,7 @@ services:
       - pgdata:/var/lib/postgresql
       - ./init/postgres:/docker-entrypoint-initdb.d:ro
     ports:
-      - "127.0.0.1:${POSTGRES_PORT:-55432}:5432"
+      - "${BIND_ADDR:-127.0.0.1}:${POSTGRES_PORT:-55432}:5432"
     healthcheck:
       test: ['CMD-SHELL', 'pg_isready -U "${POSTGRES_USER:-postgres}" -d postgres']
       interval: 10s
@@ -100,18 +110,19 @@ services:
       KC_DB_PASSWORD: ${KEYCLOAK_DB_PASSWORD:?set KEYCLOAK_DB_PASSWORD in .env}
       # The public origin is what ends up in the `iss` claim. It must equal what
       # clients and resource servers use, forever (see README).
-      KC_HOSTNAME: https://${AUTH_DOMAIN:?set AUTH_DOMAIN in .env}
+      KC_HOSTNAME: ${PUBLIC_SCHEME:-https}://${AUTH_DOMAIN:?set AUTH_DOMAIN in .env}
       KC_HTTP_ENABLED: "true"
       # Caddy sets X-Forwarded-*; Keycloak must trust them to see https.
-      KC_PROXY_HEADERS: xforwarded
+      # Keycloak accepts forwarded/xforwarded only; xforwarded is also fine without a proxy.
+      KC_PROXY_HEADERS: ${KC_PROXY_HEADERS:-xforwarded}
       KC_HEALTH_ENABLED: "true"
       KC_METRICS_ENABLED: "true"
       KC_LOG_LEVEL: ${KC_LOG_LEVEL:-info}
     volumes:
-      - ../keycloak/realm-rhosocial.json:/opt/keycloak/data/import/realm-rhosocial.json:ro
+      - ${REALM_FILE:-../keycloak/realm-rhosocial.json}:/opt/keycloak/data/import/realm-rhosocial.json:ro
     ports:
-      - "127.0.0.1:${KEYCLOAK_HTTP_PORT:-8080}:8080"
-      - "127.0.0.1:${KEYCLOAK_MANAGEMENT_PORT:-9000}:9000"
+      - "${BIND_ADDR:-127.0.0.1}:${KEYCLOAK_HTTP_PORT:-8080}:8080"
+      - "${BIND_ADDR:-127.0.0.1}:${KEYCLOAK_MANAGEMENT_PORT:-9000}:9000"
     depends_on:
       postgres:
         condition: service_healthy
@@ -149,9 +160,15 @@ services:
       USER_DB_PASSWORD: ${USER_DB_PASSWORD:?set USER_DB_PASSWORD in .env}
       # Resource-server identity: the issuer is permanent, the audience is
       # matched verbatim ("user" is the user_app audience mapper in the realm).
-      USER_OIDC_ISSUER: https://${AUTH_DOMAIN:?set AUTH_DOMAIN in .env}/realms/rhosocial
+      USER_OIDC_ISSUER: ${PUBLIC_SCHEME:-https}://${AUTH_DOMAIN:?set AUTH_DOMAIN in .env}/realms/rhosocial
       USER_OIDC_AUDIENCE: user
-      USER_PUBLIC_URL: https://${APP_DOMAIN:?set APP_DOMAIN in .env}
+      USER_OIDC_CLIENT_ID: user_app
+      USER_OIDC_REDIRECT_URI: ${PUBLIC_SCHEME:-https}://${APP_DOMAIN:?set APP_DOMAIN in .env}/auth/callback
+      USER_SESSION_SECRET: ${USER_SESSION_SECRET:?set USER_SESSION_SECRET in .env}
+      USER_SESSION_COOKIE: RHOSOCIAL_SESSION
+      USER_ACCESS_COOKIE: RHOSOCIAL_ACCESS
+      USER_SESSION_SECURE: ${USER_SESSION_SECURE:-true}
+      USER_PUBLIC_URL: ${PUBLIC_SCHEME:-https}://${APP_DOMAIN:?set APP_DOMAIN in .env}
       # Development shortcut only; empty means "browser login via Keycloak".
       USER_STATIC_BEARER: ${AGENTPLANE_STATIC_BEARER:-}
       SMTP_HOST: ${SMTP_HOST:-}
@@ -161,7 +178,7 @@ services:
       SMTP_FROM: ${SMTP_FROM:-}
       SMTP_TLS: ${SMTP_TLS:-true}
     ports:
-      - "127.0.0.1:${USER_APP_PORT:-8000}:8000"
+      - "${BIND_ADDR:-127.0.0.1}:${USER_APP_PORT:-8000}:8000"
     depends_on:
       postgres:
         condition: service_healthy
@@ -187,18 +204,79 @@ services:
       - backend
 
   # ---------------------------------------------------------------------------
-  # github-actions-tracker: REST + GitHub webhook receiver in one process.
-  # Schema is a deploy step (GHAT_INITDB=skip); init/bootstrap.sh runs it once.
+  # github-actions-tracker: four listeners, one image, one database. Each can
+  # run alone; compose brings up all four by default. Schema is a deploy step
+  # (GHAT_INITDB=skip); init/bootstrap.sh runs it once.
   # ---------------------------------------------------------------------------
-  tracker:
+  tracker-rest:
     image: ${TRACKER_IMAGE:-registry.cn-shanghai.aliyuncs.com/vistart_public/github-actions-tracker:latest}
     restart: unless-stopped
-    command: ["rhosocial-github-actions-tracker", "serve", "all"]
+    command: ["rhosocial-github-actions-tracker", "serve", "rest"]
     environment:
       <<: *tracker-env
     ports:
-      - "127.0.0.1:${TRACKER_REST_PORT:-8002}:8000"
-      - "127.0.0.1:${TRACKER_WEBHOOK_PORT:-18080}:18080"
+      - "${BIND_ADDR:-127.0.0.1}:${TRACKER_REST_PORT:-8002}:8000"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - |
+          import urllib.request
+          urllib.request.urlopen("http://127.0.0.1:8000/readyz", timeout=5)
+      interval: 15s
+      timeout: 10s
+      retries: 5
+      start_period: 30s
+    stop_grace_period: 30s
+    networks:
+      - edge
+      - backend
+
+  tracker-webhook:
+    image: ${TRACKER_IMAGE:-registry.cn-shanghai.aliyuncs.com/vistart_public/github-actions-tracker:latest}
+    restart: unless-stopped
+    command: ["rhosocial-github-actions-tracker", "serve", "webhook"]
+    environment:
+      <<: *tracker-env
+      # The one queue consumer. The lease makes a second consumer safe, not
+      # useful; keep it on one process.
+      GHAT_CAPTURE_WORKER_ENABLED: "1"
+    ports:
+      - "${BIND_ADDR:-127.0.0.1}:${TRACKER_WEBHOOK_PORT:-18080}:18080"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - |
+          import urllib.request
+          urllib.request.urlopen("http://127.0.0.1:18080/readyz", timeout=5)
+      interval: 15s
+      timeout: 10s
+      retries: 5
+      start_period: 30s
+    stop_grace_period: 30s
+    networks:
+      - edge
+      - backend
+
+  tracker-web:
+    image: ${TRACKER_IMAGE:-registry.cn-shanghai.aliyuncs.com/vistart_public/github-actions-tracker:latest}
+    restart: unless-stopped
+    command: ["rhosocial-github-actions-tracker", "serve", "web"]
+    environment:
+      <<: *tracker-env
+      GHAT_WEB_HOST: 0.0.0.0
+      GHAT_WEB_PORT: "8002"
+    ports:
+      - "${BIND_ADDR:-127.0.0.1}:${TRACKER_WEB_PORT:-8004}:8002"
     depends_on:
       postgres:
         condition: service_healthy
@@ -211,7 +289,7 @@ services:
         - -c
         - |
           import urllib.request
-          urllib.request.urlopen("http://127.0.0.1:8000/readyz", timeout=5)
+          urllib.request.urlopen("http://127.0.0.1:8002/readyz", timeout=5)
       interval: 15s
       timeout: 10s
       retries: 5
@@ -240,15 +318,13 @@ services:
       <<: *tracker-env
       GHAT_MCP_HOST: 0.0.0.0
       GHAT_MCP_PORT: "8001"
-      GHAT_RESOURCE_URL: https://${API_DOMAIN:?set API_DOMAIN in .env}/mcp
+      GHAT_RESOURCE_URL: ${PUBLIC_SCHEME:-https}://${API_DOMAIN:?set API_DOMAIN in .env}/mcp
       GHAT_MCP_SSL_CERTFILE: ""
       GHAT_MCP_SSL_KEYFILE: ""
     ports:
-      - "127.0.0.1:${TRACKER_MCP_PORT:-8003}:8001"
+      - "${BIND_ADDR:-127.0.0.1}:${TRACKER_MCP_PORT:-8003}:8001"
     depends_on:
       postgres:
-        condition: service_healthy
-      keycloak:
         condition: service_healthy
     healthcheck:
       # /healthz is the MCP app's own unauthenticated probe (served before the

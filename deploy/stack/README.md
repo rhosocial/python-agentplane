@@ -12,8 +12,10 @@ GitHub Actions tracker, and Caddy for TLS.
                 AUTH_DOMAIN │   APP_DOMAIN │  API_DOMAIN  │
                             ▼              ▼              ▼
                       ┌──────────┐   ┌──────────┐   ┌──────────────────┐
-                      │ keycloak │   │ user-app │   │ tracker          │
-                      └────┬─────┘   └────┬─────┘   │ tracker-mcp      │
+                      │ keycloak │   │ user-app │   │ tracker-rest     │
+                      └────┬─────┘   └────┬─────┘   │ tracker-webhook  │
+                           │              │         │ tracker-web      │
+                           │              │         │ tracker-mcp      │
                            │              │         └────────┬─────────┘
                            └──────────────┼──────────────────┘
                                           ▼
@@ -22,16 +24,17 @@ GitHub Actions tracker, and Caddy for TLS.
                                    └────────────┘
 ```
 
-Everything is one compose project (`rhosocial-identity`). Only Caddy binds
-public ports; the other services are internal or bound to `127.0.0.1`.
+Everything is one compose project (`rhosocial-identity`). In the full shape only
+Caddy binds public ports; the other services are internal or bound to
+`127.0.0.1`. A single-user deployment can omit Caddy entirely (see below).
 
 > **Status.** `user-app` is the python-user application form (U1/U2). Its image
 > is built from the `Dockerfile` in the python-user repository (see "The
-> user-app image"); until one is available locally, that service is the
-> deployment contract rather than a runnable image -- the rest of the stack
-> starts without it (`init/bootstrap.sh` detects this and says so). The
-> environment-variable names it consumes are listed in `docker-compose.yml`;
-> when U1/U2 lands with different names, only that mapping changes.
+> user-app image"). It now serves the REST shell plus the Keycloak login and
+> session pages from `rhosocial.user_app.web`; management pages are landing
+> incrementally. `init/bootstrap.sh` still starts without the image when it is
+> absent, and says so. The environment-variable names it consumes are listed
+> in `docker-compose.yml`.
 
 ## Files
 
@@ -50,12 +53,40 @@ public ports; the other services are internal or bound to `127.0.0.1`.
 ## Prerequisites
 
 - Docker Engine or Docker Desktop with Compose v2.
+- `linux/amd64` or `linux/arm64/v8`: the tracker image is published as a
+  multi-arch manifest, Keycloak / PostgreSQL / Caddy are multi-arch upstreams,
+  and the user-app image builds natively on either (`python:3.15-slim`).
 - Three DNS names (`APP_DOMAIN`, `AUTH_DOMAIN`, `API_DOMAIN`) resolving to this
   host, with inbound 80 and 443 reachable from the internet (Caddy needs them
   for ACME; 443/udp is optional, for HTTP/3).
 - Roughly 2 GB of RAM and a persistent disk for the volumes.
 - For the helper scripts: `bash` and `curl` (acceptance), Python 3 for
   `init/patch-realm.py`.
+
+## Caddy is optional
+
+Caddy exists for three things: public TLS with automatic renewal, the three
+hostnames, and a public browser URL for the delegated confirmation pages. A
+single-user deployment that runs on loopback (or behind its own tunnel) does
+not need any of them:
+
+```bash
+# PostgreSQL + the two listeners a single user needs; no Caddy, no Keycloak,
+# no user-app, no delegated links.
+docker compose up -d postgres tracker-rest tracker-mcp
+```
+
+- The listeners bind `127.0.0.1`, so reach them from the same host or over an
+  SSH tunnel. They are plain HTTP; nothing in the app requires TLS.
+- Leave `GHAT_DELEGATED_WEB_URL` empty: the MCP listener then offers no
+  delegated tools.
+- Do not start `tracker-web`, `keycloak` or `user-app` in this shape. A static
+  `GHAT_API_KEY` is the whole identity model.
+- `init/bootstrap.sh` brings up Caddy; the manual `docker compose up` above is
+  the no-proxy path.
+
+The same rule holds inside the tracker repository: its own compose file has no
+Caddy, and `rest` / `mcp` bind loopback by default.
 
 ## Install
 
@@ -93,7 +124,7 @@ Manual equivalent:
 
 ```bash
 docker compose up -d postgres
-docker compose run --rm --no-deps tracker rhosocial-github-actions-tracker-db init
+docker compose run --rm --no-deps tracker-rest rhosocial-github-actions-tracker-db init
 docker compose up -d
 ```
 
@@ -118,8 +149,9 @@ first start (see "Realm redirect URIs" below).
 ## Realm redirect URIs
 
 `deploy/keycloak/realm-rhosocial.json` ships `http://localhost:8000/*` for the
-`user_app` client. Keycloak imports a realm only when it does not exist, so a
-real deployment needs the import file patched **and** the realm replayed:
+`user_app` client (a neutral development default). Keycloak imports a realm only
+when it does not exist, so a real deployment needs the import file patched
+**and** the realm replayed:
 
 ```bash
 cd deploy/stack
@@ -132,8 +164,8 @@ The script rewrites `rootUrl`, `redirectUris`, `webOrigins` and the
 post-logout redirect of the `user_app` client. It is idempotent: the same
 domain produces the same file, and a matching file is left untouched (so the
 second run prints `unchanged`). A bare host gets `https://`; a local run passes
-the scheme (`--domain http://localhost:8081`). `--file` edits another copy and
-`--check` writes nothing and exits 1 when the file would change.
+the scheme (`--domain http://<local-host>:8081`). `--file` edits
+another copy and `--check` writes nothing and exits 1 when the file would change.
 
 No real domain is committed -- the domain is deployment input, read from
 `--domain` or `$APP_DOMAIN`.
@@ -185,32 +217,70 @@ Per-host names are simpler and are the recommended default.
 - Behind a CDN or with port 80 blocked, HTTP-01 fails; TLS-ALPN-01 only needs
   443, and DNS-01 is required if 443 is also blocked.
 
-### Local runs
+### Local runs (no Caddy)
 
-Use the commented `http://localhost:808{1,2,3}` block at the bottom of
-`Caddyfile` (app, Keycloak, tracker on separate ports; 8084 is the MCP
-listener) and comment out the three public site blocks. No DNS, no ACME, no
-certificate warnings. For a full browser login also add an override file
-setting `services.keycloak.environment.KC_HOSTNAME: http://localhost:8082` and
-run `./init/patch-realm.py --domain http://localhost:8081` (then replay the
-realm, see "Realm redirect URIs"); the production issuer in `.env` stays
-untouched.
+Use one hostname (for example `<local-host>`) and distinct ports; cookies are
+host-scoped (port is not part of the cookie), so user-app on 8081 and
+tracker-web on 8085 share the login cookie. No Caddy, no ACME, plain HTTP:
 
-## MCP listener
+```bash
+# in .env
+APP_DOMAIN=<local-host>:8081
+AUTH_DOMAIN=<local-host>:8082
+API_DOMAIN=<local-host>:8083
+PUBLIC_SCHEME=http
+BIND_ADDR=0.0.0.0          # LAN access; 127.0.0.1 keeps it same-host only
+KEYCLOAK_HTTP_PORT=8082
+USER_APP_PORT=8081
+TRACKER_REST_PORT=8083
+TRACKER_WEBHOOK_PORT=8084
+TRACKER_WEB_PORT=8085
+TRACKER_MCP_PORT=8086
+USER_SESSION_SECURE=false
+TRACKER_DELEGATED_WEB_URL=http://<local-host>:8085
+```
 
-The tracker exposes MCP on its own process and its own loopback port:
+Set `KC_HOSTNAME=http://<local-host>:8082` for Keycloak and run
+`./init/patch-realm.py --domain http://<local-host>:8081` (then
+replay the realm, see "Realm redirect URIs"). The commented Caddy block below
+is only needed if you want Caddy in front of the local ports.
+
+The ports are a suggestion, not a contract: change them together in `.env` and
+`TRACKER_DELEGATED_WEB_URL`. The only hard rule is that user-app and tracker-web
+must stay on the same **host** so the session cookie is sent to both.
+
+For the human-assisted browser flow (Keycloak login → `RHOSOCIAL_ACCESS` cookie
+→ delegated page), see [`BROWSER_E2E.md`](BROWSER_E2E.md).
+
+## Tracker listeners
+
+The tracker runs four independently deployable listeners, all from one image
+and one database:
 
 | Service | Entrypoint | Container port | Host port | Public route |
 |---|---|---|---|---|
-| `tracker` | `serve all` (REST + webhooks) | 8000 / 18080 | `TRACKER_REST_PORT` / `TRACKER_WEBHOOK_PORT` | `API_DOMAIN` |
-| `tracker-mcp` | `serve mcp` | 8001 | `TRACKER_MCP_PORT` (8003) | `API_DOMAIN/mcp*` |
+| `tracker-rest` | `serve rest` | 8000 | `TRACKER_REST_PORT` | `API_DOMAIN` (everything else) |
+| `tracker-webhook` | `serve webhook` | 18080 | `TRACKER_WEBHOOK_PORT` | `API_DOMAIN/webhooks/*` |
+| `tracker-web` | `serve web` | 8002 | `TRACKER_WEB_PORT` | `APP_DOMAIN/auth/delegated*`, `/admin*` |
+| `tracker-mcp` | `serve mcp` | 8001 | `TRACKER_MCP_PORT` | `API_DOMAIN/mcp*`, `/.well-known/oauth-protected-resource*` |
 
-Both services use the same `TRACKER_IMAGE` and the same environment anchor in
-the compose file; only the listener variables differ. `GHAT_RESOURCE_URL` is
-set to `https://<API_DOMAIN>/mcp`: it is the resource identifier in the
-discovery metadata and the only basis for the SDK's `Host`/`Origin` allowlist
-(without it only loopback `Host` headers pass and Caddy requests get
-`421 Invalid Host header`). Caddy routes both `/mcp*` and
+They share the `TRACKER_IMAGE` and the environment anchor in the compose file;
+only the listener variables differ. `tracker-webhook` is the one process with
+`GHAT_CAPTURE_WORKER_ENABLED=1` (the sole queue consumer). `tracker-mcp` gets
+`GHAT_DELEGATED_WEB_URL` from `TRACKER_DELEGATED_WEB_URL` (set it to
+`https://<APP_DOMAIN>` for full-stack; leave it empty when there is no web
+listener, and no delegated tools appear). `tracker-web` reads the user-app's
+`RHOSOCIAL_ACCESS` cookie (the Keycloak access token); the user-app's own
+`RHOSOCIAL_SESSION` HMAC cookie is not verifiable here.
+
+Each listener owns its own database pool (`GHAT_POOL_MAX`, default 10). Size
+the sum of the four against PostgreSQL's `max_connections`; a mixed
+single-process shape (`serve all`) counts once.
+
+`GHAT_RESOURCE_URL` is set to `https://<API_DOMAIN>/mcp`: it is the resource
+identifier in the discovery metadata and the only basis for the SDK's
+`Host`/`Origin` allowlist (without it only loopback `Host` headers pass and
+Caddy requests get `421 Invalid Host header`). Caddy routes both `/mcp*` and
 `/.well-known/oauth-protected-resource*` to this service, because OAuth
 discovery starts from the metadata document under the same host.
 
@@ -293,7 +363,7 @@ replaced while the stack serves:
 4. Remove the old container (`docker rm -f <old-id>`), leaving the new one. Caddy
    load-balances across the replicas by service name, so no request hits a
    stopped upstream.
-5. Repeat for `tracker` and `tracker-mcp`.
+5. Repeat for `tracker-rest`, `tracker-webhook`, `tracker-web` and `tracker-mcp`.
 
 `docker compose up -d --no-deps user-app` on a single replica also works but is
 a brief 502, not zero downtime. If you need a guaranteed no-blip deploy, run the
@@ -359,7 +429,7 @@ certificates (re-issuable) and the Docker volumes themselves.
 
 ```bash
 # edit .env: AGENTPLANE_STATIC_BEARER and/or GHAT_API_KEY
-docker compose up -d --no-deps user-app tracker tracker-mcp
+docker compose up -d --no-deps user-app tracker-rest tracker-webhook tracker-web tracker-mcp
 ```
 
 An empty value disables the key; a new random value invalidates the old one.
@@ -382,7 +452,7 @@ Regenerate the secret in **Clients → (client) → Credentials**, update the ap
 ```bash
 docker compose exec postgres psql -U postgres -c "ALTER ROLE ghat PASSWORD 'new';"
 # update GHAT_DB_PASSWORD in .env, then:
-docker compose up -d --no-deps tracker
+docker compose up -d --no-deps tracker-rest
 ```
 
 Repeat per role. Note that changing `.env` alone does nothing: the init script
@@ -405,7 +475,7 @@ outage.
 | `password authentication failed` after editing `.env` | Init scripts only run on an empty volume | `ALTER ROLE ... PASSWORD` in psql, or recreate the volume and restore |
 | Keycloak redirects to `localhost` or an internal name | `KC_HOSTNAME` not the public URL | Fix `AUTH_DOMAIN`, restart |
 | `user-app` exits immediately | `USER_APP_IMAGE` missing or wrong | `docker image inspect`, pull/build the image; the rest of the stack runs without it |
-| `tracker` is unhealthy, `readyz` fails | Schema not initialised or DB unreachable | `docker compose run --rm --no-deps tracker rhosocial-github-actions-tracker-db init` |
+| `tracker-rest` is unhealthy, `readyz` fails | Schema not initialised or DB unreachable | `docker compose run --rm --no-deps tracker-rest rhosocial-github-actions-tracker-db init` |
 | `502` from Caddy | Upstream not running/healthy | `docker compose ps`, `docker compose logs <service>` |
 | `port is already allocated` | Another stack (for example `deploy/keycloak`) uses 8080/8000/18080 | Change the `*_PORT` values in `.env` |
 | `tracker-mcp`: `421 Invalid Host header` | `GHAT_RESOURCE_URL` does not match the public MCP URL | Set it to `https://<API_DOMAIN>/mcp` and restart `tracker-mcp` |

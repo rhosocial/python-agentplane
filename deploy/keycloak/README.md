@@ -53,8 +53,8 @@ RS256 钉定、refresh 轮转 reuse=0、TOTP 强制 defaultAction、三个 `user
 |---|---|
 | realm `rhosocial`（单 realm，零 PII token） | 顶层 `realm: rhosocial`；claims 仅默认集合（iss/sub/aud/exp/iat/nbf/jti/client_id/scope），无 PII mapper |
 | RS256 钉定 | `defaultSigningAlgorithm: RS256` |
-| aud 逐字相等（RFC 8707 resource） | `user_app` 带 audience mapper（aud `user`）；audience 占位 client：`rhosocial.email_tracker`、`rhosocial.github_actions_tracker`（bearerOnly） |
-| scope 命名 `<service>.<resource>:<action>` | client scopes `user.users:read / user.users:manage / user.audit:read`（可选 scope，按请求授权） |
+| aud 逐字相等（RFC 8707 resource） | `user_app` 带两个 audience mapper（aud `user`、`ghat`）；audience 占位 client：`rhosocial.email_tracker`、`rhosocial.github_actions_tracker`（bearerOnly） |
+| scope 命名 `<service>.<resource>:<action>` | client scopes `user.users:read / user.users:write / user.groups:* / user.audits:read`（可选 scope，按请求授权） |
 | OAuth 2.1 纪律 | `directAccessGrantsEnabled: false`（禁 password grant）；public client + PKCE |
 | 刷新令牌轮转 + 重用撤销 | `revokeRefreshToken: true`，`refreshTokenMaxReuse: 0`；access token 300s |
 | 2FA 默认强制 TOTP、WebAuthn 可选 | requiredActions `Configure OTP`（`defaultAction: true`）、`webauthn-register`（非默认）；rebuilt OTP 策略为 TOTP |
@@ -89,6 +89,10 @@ RS256 钉定、refresh 轮转 reuse=0、TOTP 强制 defaultAction、三个 `user
   客户端 30s 超时可视为"继续完成中"，以 realm 列表为准。
 - **本机容器网络**：卡死后（connect 通但协议流挂死/EOF），先 `wsl --shutdown`
   复位 WSL2 再复测；宿主机直连同库则不受影响。不要先怀疑 realm 配置。
+- **audience mapper 的 provider id**：必须是 `oidc-audience-mapper`。
+  写成 `oidc-audience-mapping` 不会报错，但 `included.custom.audience`
+  被静默忽略（token 的 `aud` 里不会出现该值），资源服务器的逐字相等校验
+  因而一直失败。
 
 ## 重放语义
 

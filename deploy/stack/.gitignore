@@ -1,3 +1,9 @@
 # Local state of the identity stack -- never committed.
 .env
+dev.env
+*.env
+!*.env.example
+realm.dev.json
+realm.*.local.json
 backups/
+e2e_user.txt

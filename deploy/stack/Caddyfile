@@ -6,8 +6,10 @@
 #
 # Environment (set by docker-compose.yml from .env):
 #   APP_DOMAIN   python-user app        -> user-app:8000
+#                                       -> tracker-web:8002 (/auth/delegated, /admin)
 #   AUTH_DOMAIN  Keycloak issuer       -> keycloak:8080
-#   API_DOMAIN   github-actions-tracker -> tracker:8000 / :18080
+#   API_DOMAIN   github-actions-tracker -> tracker-rest:8000
+#                                       -> tracker-webhook:18080 (/webhooks)
 #                                       -> tracker-mcp:8001 (/mcp, metadata)
 #   ACME_EMAIL   ACME account address
 #
@@ -32,6 +34,16 @@
 # python-user application
 # ---------------------------------------------------------------------------
 {$APP_DOMAIN} {
+	# The delegated confirmation and the admin console live on the *same host*
+	# as the user-facing app: the session cookie is host-scoped, so putting
+	# them on API_DOMAIN would leave the tracker unable to read it.
+	handle /auth/delegated* {
+		reverse_proxy tracker-web:8002
+	}
+	handle /admin* {
+		reverse_proxy tracker-web:8002
+	}
+
 	reverse_proxy user-app:8000
 }
 
@@ -42,12 +54,15 @@
 	# GitHub delivers webhooks here. The HMAC covers the raw body, so the
 	# proxy must not rewrite or re-encode it; Caddy streams it untouched.
 	handle /webhooks/* {
-		reverse_proxy tracker:18080
+		reverse_proxy tracker-webhook:18080
 	}
 
-	# MCP listener (a second tracker process, `serve mcp`). The metadata
-	# document that starts OAuth discovery lives under the same host, so it
-	# must reach the same upstream as /mcp.
+	# Browser pages: the one-time delegated confirmation and the admin
+	# console live on APP_DOMAIN (see that site block), not here: the session
+	# cookie is host-scoped.
+
+	# MCP listener. The metadata document that starts OAuth discovery lives
+	# under the same host, so it must reach the same upstream as /mcp.
 	handle /mcp* {
 		reverse_proxy tracker-mcp:8001
 	}
@@ -57,7 +72,7 @@
 
 	# REST.
 	handle {
-		reverse_proxy tracker:8000
+		reverse_proxy tracker-rest:8000
 	}
 }
 
@@ -69,19 +84,23 @@
 # HTTPS, since these are explicit http:// addresses.
 #
 # For a working browser login in this mode, add an override file that sets
-#   services.keycloak.environment.KC_HOSTNAME: http://localhost:8082
-# and point the realm's user_app redirect URIs at http://localhost:8081. The
-# production issuer in .env stays untouched.
+#   services.keycloak.environment.KC_HOSTNAME: http://<local-host>:8082
+# and point the realm's user_app redirect URIs at
+# http://<local-host>:8081. The production issuer in .env stays
+# untouched.
 #
-# http://localhost:8081 {
+# http://<local-host>:8081 {
 # 	reverse_proxy user-app:8000
 # }
-# http://localhost:8082 {
+# http://<local-host>:8082 {
 # 	reverse_proxy keycloak:8080
 # }
-# http://localhost:8083 {
-# 	reverse_proxy tracker:8000
+# http://<local-host>:8083 {
+# 	reverse_proxy tracker-rest:8000
 # }
-# http://localhost:8084 {
+# http://<local-host>:8085 {
+# 	reverse_proxy tracker-web:8002
+# }
+# http://<local-host>:8086 {
 # 	reverse_proxy tracker-mcp:8001
 # }

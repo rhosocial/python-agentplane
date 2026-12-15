@@ -58,11 +58,13 @@ log "starting PostgreSQL"
 wait_for_health postgres 120 || die "PostgreSQL did not become healthy -- check: docker compose logs postgres"
 
 log "initialising the tracker schema (idempotent)"
-"${COMPOSE[@]}" run --rm --no-deps tracker \
+"${COMPOSE[@]}" run --rm --no-deps tracker-rest \
     rhosocial-github-actions-tracker-db init
 
-SERVICES=(keycloak tracker tracker-mcp caddy)
+SERVICES=(keycloak tracker-rest tracker-webhook tracker-web tracker-mcp caddy)
 if docker image inspect "${USER_APP_IMAGE:-rhosocial/user-app:latest}" >/dev/null 2>&1; then
+    log "initialising the user schema and RBAC preset (idempotent)"
+    "${COMPOSE[@]}" run --rm --no-deps user-app rar-user init --skip-existing
     SERVICES+=(user-app)
 else
     log "warning: ${USER_APP_IMAGE:-rhosocial/user-app:latest} is not available locally"
