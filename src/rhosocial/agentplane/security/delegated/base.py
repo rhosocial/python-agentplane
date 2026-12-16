@@ -67,6 +67,24 @@ RESULT_DECISION = "decision"
 RESULT_PAYLOAD = "payload"
 RESULT_MODES = (RESULT_NONE, RESULT_DECISION, RESULT_PAYLOAD)
 
+#: Append-only audit vocabulary.
+EVENT_CREATED = "created"
+EVENT_VIEWED = "viewed"
+EVENT_DECIDED = "decided"
+EVENT_EXECUTED = "executed"
+EVENT_COMPLETED = "completed"
+EVENT_FAILED = "failed"
+EVENT_CANCELLED = "cancelled"
+EVENTS = (
+    EVENT_CREATED,
+    EVENT_VIEWED,
+    EVENT_DECIDED,
+    EVENT_EXECUTED,
+    EVENT_COMPLETED,
+    EVENT_FAILED,
+    EVENT_CANCELLED,
+)
+
 #: Execution is a separate window from the decision window.
 DEFAULT_GRANT_TTL_SECONDS = 600
 DEFAULT_RESULT_TTL_SECONDS = 120
@@ -421,6 +439,57 @@ def actor_requester(ctx: Any) -> str | None:
     identity = getattr(ctx, "identity", None)
     subject = getattr(identity, "subject", None) if identity is not None else None
     return str(subject) if subject else None
+
+
+@dataclass(frozen=True)
+class DecisionOutcome:
+    """What a decision produced: the new state and the grant it opened."""
+
+    token: str
+    state: str
+    decision: str
+    decided_at: datetime
+    grant_expires_at: datetime | None = None
+
+
+@dataclass(frozen=True)
+class ExecutionOutcome:
+    """What an execution produced: how many times, and when it started."""
+
+    token: str
+    state: str
+    executions: int
+    started_at: datetime | None = None
+
+
+@dataclass(frozen=True)
+class LinkStatus:
+    """The requester's view of a link, bounded by ``result_mode``."""
+
+    token: str
+    state: str
+    purpose: str
+    requester: str | None = None
+    decision: str | None = None
+    link_expires_at: datetime | None = None
+    grant_expires_at: datetime | None = None
+    executions: int = 0
+    max_executions: int = DEFAULT_MAX_EXECUTIONS
+    result_mode: str = RESULT_NONE
+    result_available: bool = False
+    result: Any = None
+
+
+@dataclass(frozen=True)
+class DelegationEvent:
+    """One append-only line in a link's history."""
+
+    token: str
+    event: str
+    at: datetime
+    actor: str | None = None
+    subject: str | None = None
+    detail: Mapping[str, Any] | None = None
 
 
 class LinkForwarder(Protocol):
