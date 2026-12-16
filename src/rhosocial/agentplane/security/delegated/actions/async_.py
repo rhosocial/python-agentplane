@@ -48,7 +48,7 @@ class AsyncIssueDelegatedLink(AsyncAction):
 
 
 class AsyncLinkState(AsyncAction):
-    """Report a link's state: pending | redeemed | expired | unknown."""
+    """Report a link's state: pending | approved | executed | completed | ..."""
 
     def __init__(self, store: AsyncDelegatedLinkStore) -> None:
         self._store = store
@@ -208,7 +208,7 @@ def async_delegated_mcp_specs(
             id="delegated.wait",
             action=AsyncWaitForDelegatedLink(store, poll_interval=poll_interval),
             track="async",
-            summary="wait for a delegated link to be redeemed or to expire",
+            summary="wait for a delegated link to be decided or to expire",
             input=DelegatedWaitInput,
             scopes=frozenset(),
             effect="read",

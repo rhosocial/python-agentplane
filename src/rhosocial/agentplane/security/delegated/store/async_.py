@@ -2,9 +2,8 @@
 
 """Async delegated-link store. Never imports ``store/sync.py``.
 
-Same contract and the same transitions as the sync twin. ``redeem`` is the old
-one-hop API and stays only until every caller has moved to ``decide`` +
-``execute``.
+Same contract and the same transitions as the sync twin: no step can skip
+the decision.
 """
 
 from __future__ import annotations
@@ -106,8 +105,6 @@ class AsyncDelegatedLinkStore(Protocol):
     ) -> LinkStatus | None: ...
 
     async def events(self, token: str) -> tuple[DelegationEvent, ...]: ...
-
-    async def redeem(self, token: str, *, subject: str | None = None) -> Delegation | None: ...
 
     async def state(self, token: str) -> str | None: ...
 
@@ -444,18 +441,6 @@ class AsyncInMemoryDelegatedLinkStore:
         if rec is None:
             return ()
         return tuple(rec.get("events") or ())
-
-    async def redeem(self, token: str, *, subject: str | None = None) -> Delegation | None:
-        """Deprecated one-hop redemption; callers move to decide + execute."""
-        async with self._lock:
-            delegation = await self.check(token, subject=subject)
-            if delegation is None:
-                return None
-            rec = self._records[token]
-            if rec["state"] != STATE_PENDING:
-                return None
-            rec["state"] = "redeemed"
-            return delegation
 
     async def state(self, token: str) -> str | None:
         rec = self._records.get(token)

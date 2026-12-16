@@ -5,9 +5,8 @@
 The framework ships an in-memory implementation for tests; a deployment
 supplies a shared (e.g. Redis / SQL) implementation behind the same protocol.
 
-A link is issued, decided, executed and finished. ``redeem`` is the old
-one-hop API and stays only until every caller has moved to ``decide`` +
-``execute``; it collapses two audited transitions into one.
+A link is issued, decided, executed and finished: each step is its own
+audited transition, and there is no way to skip the decision.
 """
 
 from __future__ import annotations
@@ -109,8 +108,6 @@ class DelegatedLinkStore(Protocol):
     ) -> LinkStatus | None: ...
 
     def events(self, token: str) -> tuple[DelegationEvent, ...]: ...
-
-    def redeem(self, token: str, *, subject: str | None = None) -> Delegation | None: ...
 
     def state(self, token: str) -> str | None: ...
 
@@ -447,18 +444,6 @@ class InMemoryDelegatedLinkStore:
         if rec is None:
             return ()
         return tuple(rec.get("events") or ())
-
-    def redeem(self, token: str, *, subject: str | None = None) -> Delegation | None:
-        """Deprecated one-hop redemption; callers move to decide + execute."""
-        with self._lock:
-            delegation = self.check(token, subject=subject)
-            if delegation is None:
-                return None
-            rec = self._records[token]
-            if rec["state"] != STATE_PENDING:
-                return None
-            rec["state"] = "redeemed"
-            return delegation
 
     def state(self, token: str) -> str | None:
         rec = self._records.get(token)

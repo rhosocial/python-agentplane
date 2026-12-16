@@ -32,7 +32,7 @@ def test_issue_returns_opaque_link() -> None:
     assert link.expires_at > datetime.now(timezone.utc)
 
 
-def test_check_then_single_redemption() -> None:
+def test_check_then_a_single_decision() -> None:
     store = _store()
     link = store.issue(purpose="update_card", card="4111")
 
@@ -42,10 +42,9 @@ def test_check_then_single_redemption() -> None:
     assert delegation.fields == {"card": "4111"}
     assert store.state(link.uuid) == "pending"
 
-    first = store.redeem(link.uuid)
-    assert first is not None
-    assert store.state(link.uuid) == "redeemed"
-    assert store.redeem(link.uuid) is None
+    outcome = store.decide(link.uuid, decision="approve")
+    assert outcome is not None
+    assert store.state(link.uuid) == "approved"
     assert store.check(link.uuid) is None
 
 
@@ -58,7 +57,7 @@ def test_expired_link_is_rejected_everywhere(monkeypatch) -> None:
     monkeypatch.setattr(store_module, "_now", lambda: later)
 
     assert store.check(link.uuid) is None
-    assert store.redeem(link.uuid) is None
+    assert store.decide(link.uuid, decision="approve") is None
     assert store.state(link.uuid) == "expired"
 
 
@@ -72,7 +71,8 @@ def test_subject_binding_requires_the_same_subject() -> None:
     assert store.check(link.uuid) is None
     assert store.check(link.uuid, subject="bob") is None
     assert store.check(link.uuid, subject="alice") is not None
-    assert store.redeem(link.uuid, subject="alice") is not None
+    assert store.decide(link.uuid, decision="approve", subject="bob") is None
+    assert store.decide(link.uuid, decision="approve", subject="alice") is not None
 
 
 def test_unknown_token_state_is_none() -> None:
@@ -88,6 +88,5 @@ async def test_async_store_matches_sync_semantics() -> None:
     assert delegation is not None
     assert delegation.fields == {"card": "4111"}
 
-    assert await store.redeem(link.uuid) is not None
-    assert await store.redeem(link.uuid) is None
-    assert await store.state(link.uuid) == "redeemed"
+    assert await store.decide(link.uuid, decision="approve") is not None
+    assert await store.state(link.uuid) == "approved"

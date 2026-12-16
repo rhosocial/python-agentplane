@@ -275,7 +275,7 @@ class DelegatedLink:
 
 @dataclass(frozen=True)
 class Delegation:
-    """Result of ``check``/``redeem``: the validated link plus forwarding data."""
+    """Result of ``check``: the pending link plus the data needed to execute it."""
 
     uuid: str
     purpose: str
@@ -496,7 +496,7 @@ class DelegationEvent:
 
 
 class LinkForwarder(Protocol):
-    """Dispatch the redeemed link into the target action through its Surface."""
+    """Dispatch an approved link into the target action through its Surface."""
 
     def forward(self, target: str, ctx: Any, params: Mapping[str, Any]) -> Any: ...
 

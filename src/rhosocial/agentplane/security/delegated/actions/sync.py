@@ -46,7 +46,7 @@ class IssueDelegatedLink(Action):
 
 
 class LinkState(Action):
-    """Report a link's state: pending | redeemed | expired | unknown."""
+    """Report a link's state: pending | approved | executed | completed | ..."""
 
     def __init__(self, store: DelegatedLinkStore) -> None:
         self._store = store
