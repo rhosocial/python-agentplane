@@ -24,7 +24,8 @@ from ...errors import AgentplaneError, ReauthenticationRequired
 from ...security.csrf.base import CsrfConfig, check, cookie_header
 from ...views import render_view
 from ..rest.errors import status_for
-from .base import Page, payload_page
+from .base import Page, json_page, payload_page
+from .delegated_json import step_up_payload, wants_json
 from .pages.sync import DelegatedPages
 
 logger = logging.getLogger("rhosocial.agentplane.web.flask")
@@ -65,9 +66,15 @@ def _reauthentication(exc: Any) -> Any:
     if not target:
         return None
     separator = "&" if "?" in target else "?"
-    return redirect(
-        f"{target}{separator}next={quote(str(request.url), safe='')}", code=303
-    )
+    return redirect(f"{target}{separator}next={quote(str(request.url), safe='')}", code=303)
+
+
+def _reauthentication_json(exc: Any) -> Any:
+    """The same step-up, answered to a fetch: a URL to assign, not a 303."""
+    payload = step_up_payload(exc, next_url=str(request.url))
+    if not payload.get("redirect"):
+        return None
+    return _to_response(json_page(payload, status=status_for(exc)))
 
 
 def _raise(exc: Exception) -> Any:
@@ -89,24 +96,44 @@ def mount_delegated_pages(
 
     def decide(token: str) -> ResponseReturnValue:
         cookie = request.cookies.get(pages.csrf.cookie_name)
+        json_mode = wants_json(request.headers)
         try:
             return _to_response(
-                pages.decide(token, form=request.form.to_dict(), csrf_cookie=cookie)
+                pages.decide(
+                    token,
+                    form=request.form.to_dict(),
+                    csrf_cookie=cookie,
+                    json_mode=json_mode,
+                )
             )
         except ReauthenticationRequired as exc:
+            if json_mode:
+                answer = _reauthentication_json(exc)
+                if answer is not None:
+                    return answer
             return _reauthentication(exc) or _raise(exc)
 
     def execute(token: str) -> ResponseReturnValue:
         cookie = request.cookies.get(pages.csrf.cookie_name)
+        json_mode = wants_json(request.headers)
         try:
             return _to_response(
-                pages.execute(token, form=request.form.to_dict(), csrf_cookie=cookie)
+                pages.execute(
+                    token,
+                    form=request.form.to_dict(),
+                    csrf_cookie=cookie,
+                    json_mode=json_mode,
+                )
             )
         except ReauthenticationRequired as exc:
+            if json_mode:
+                answer = _reauthentication_json(exc)
+                if answer is not None:
+                    return answer
             return _reauthentication(exc) or _raise(exc)
 
     def result(token: str) -> ResponseReturnValue:
-        return _to_response(pages.result(token))
+        return _to_response(pages.result(token, json_mode=wants_json(request.headers)))
 
     app.add_url_rule(
         f"{base}/<token>", endpoint="agentplane_delegated_view", view_func=view, methods=["GET"]

@@ -65,6 +65,28 @@ def render_page(
     )
 
 
+def json_page(
+    payload: Mapping[str, Any],
+    *,
+    status: int = 200,
+    headers: Mapping[str, str] | None = None,
+) -> Page:
+    """A Page whose body is one JSON document.
+
+    Used where a page answers an in-place ``fetch`` instead of a navigation:
+    same envelope, same adapter, only the media type changes. ``Vary: Accept``
+    tells a cache the answer depended on negotiation.
+    """
+    body = json.dumps(dict(payload), default=str, ensure_ascii=False, sort_keys=True)
+    merged = {"Vary": "Accept", **dict(headers or {})}
+    return Page(
+        body=body,
+        status=status,
+        headers=merged,
+        content_type="application/json",
+    )
+
+
 def pretty(value: Any) -> str:
     """Stable, human-readable rendering of an action result."""
     try:

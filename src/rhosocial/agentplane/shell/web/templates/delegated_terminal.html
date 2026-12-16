@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="{{ locale|default('en')|replace('_', '-') }}" dir="{{ 'rtl' if locale|default('en') == 'ar' else 'ltr' }}">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex">
+  <title>
+    {%- if state == "completed" -%}Action completed
+    {%- elif state == "approved" -%}Approved
+    {%- elif state == "denied" -%}Denied
+    {%- elif state == "failed" -%}Request failed
+    {%- elif state == "expired" -%}Link expired
+    {%- else -%}Link unavailable
+    {%- endif -%}
+  </title>
+</head>
+<body>
+  <main>
+    <h1>
+      {%- if state == "completed" -%}Action completed
+      {%- elif state == "approved" -%}Approved
+      {%- elif state == "denied" -%}Denied
+      {%- elif state == "failed" -%}Request failed
+      {%- elif state == "expired" -%}Link expired
+      {%- else -%}Link unavailable
+      {%- endif -%}
+    </h1>
+    {% if purpose %}<p>Purpose: {{ purpose }}</p>{% endif %}
+    {% if state == "approved" %}
+    <p>The action was approved. It may still be executed within its grant window.</p>
+    {% elif state == "denied" %}
+    <p>The action was denied. Nothing was executed.</p>
+    {% elif state == "completed" %}
+    <p>The action was carried out.</p>
+    {% elif state == "expired" %}
+    <p>This link has expired. Ask for a fresh one.</p>
+    {% elif state == "failed" %}
+    <p>{{ error_message or "The action failed." }}</p>
+    {% else %}
+    <p>This link is invalid or was already used.</p>
+    {% endif %}
+    {% if note %}<p>{{ note }}</p>{% endif %}
+    {% if error_code %}<p><code>{{ error_code }}</code></p>{% endif %}
+    {% if result %}<pre>{{ result }}</pre>{% endif %}
+  </main>
+</body>
+</html>

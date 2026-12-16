@@ -298,6 +298,35 @@ JOSE（`joserfc`）。JWKS 校验用 **PyJWT + `pyjwt[crypto]`**；异步轨走
    随框架分发。
 5. 本地测试只涉当前改动，单次 ≤180 秒；全量交给远程 CI
 
+## 委托确认页：单页提交、终态幂等
+
+一次委托链接的确认从打开到结果都在**同一个页面内**完成，提交后不再导航到一次性的
+POST URL：链接在首次 POST 时已经被兑换，再跳转/刷新会让浏览器重新打开一个已消费的
+地址，把"其实已经成功"显示成"链接已过期"。
+
+- **内容协商**：`POST /auth/delegated/{token}`（以及 `/execute`）与
+  `GET .../result` 在 `Accept: application/json` 或
+  `X-Requested-With: XMLHttpRequest` 时返回 JSON，否则保持 HTML（无 JS 回退）。
+  两轨（`AsyncDelegatedPages` / `DelegatedPages`）与 FastAPI / Flask 两个适配器
+  共用 `shell/web/delegated_json.py` 的同一份契约，流程只写一份。
+- **JSON 契约**：`state`（approved / denied / completed / failed / expired /
+  invalid）、`decision`、`error_code`、`error_message`、`purpose`、`redirect`
+  （仅 step-up 时给 URL）、`csrf_token`（仅在服务端轮换时）、`note`（无 payload
+  时的解释），执行有返回值时再加 `result`。状态码：403（CSRF / step-up）、409
+  （尚未批准就执行）、410（链接无效）；**已消费的链接不是 410**，而是 200 加当前
+  终态。
+- **终态幂等**：重复 POST 不重新决定、不重复执行，它读取当前状态。批准过但执行
+  未完成的重复提交只走受执行次数与参数摘要约束的执行步骤（`StateConflict` 也会
+  折叠成当前状态，而不是一个用户无法处理的错误）。
+- **payload 仍一次性**：`/result` 的 payload 由 store 只发放一次；第二次读取回答
+  状态与 `note`，不是 410。
+- **唯一跳转**：页面脚本只在收到 `redirect`（step-up）时
+  `window.location.assign`，其余结果原地显示。`ReauthenticationRequired` 对 HTML
+  仍是 303，对 JSON 是 403 + `redirect`。
+- **不变量不变**：一次性、subject 绑定、CSRF、参数摘要、执行次数与审计仍在 store
+  与 Surface 层；AJAX 只改变答案的媒体类型，模板里的 `<noscript>` 说明无 JS 时
+  表单仍按原方式提交。
+
 ## 目录结构（规划，抽取期定稿）
 
 ```

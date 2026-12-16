@@ -22,7 +22,8 @@ from ...errors import AgentplaneError, ReauthenticationRequired
 from ...security.csrf.base import CsrfConfig, check, cookie_header
 from ...views import render_view
 from ..rest.errors import status_for
-from .base import Page, payload_page
+from .base import Page, json_page, payload_page
+from .delegated_json import step_up_payload, wants_json
 from .pages.async_ import AsyncDelegatedPages
 
 if TYPE_CHECKING:
@@ -78,6 +79,19 @@ def _reauthentication(exc: Any, request: Any) -> Response | None:
     )
 
 
+def _reauthentication_json(exc: Any, request: Any) -> Response | None:
+    """The same step-up, answered to a fetch: a URL to assign, not a 303.
+
+    A redirect response would be followed by ``fetch`` and land the browser on
+    the consumed one-time URL; handing the script the destination keeps the
+    page in place until it chooses to navigate.
+    """
+    payload = step_up_payload(exc, next_url=str(request.url))
+    if not payload.get("redirect"):
+        return None
+    return _to_response(json_page(payload, status=status_for(exc)))
+
+
 def mount_delegated_pages(
     app: FastAPI,
     pages: AsyncDelegatedPages,
@@ -94,11 +108,16 @@ def mount_delegated_pages(
     async def decide(token: str, request: Request) -> Response:
         cookie = request.cookies.get(pages.csrf.cookie_name)
         form = await _form(request)
+        json_mode = wants_json(request.headers)
         try:
             return _to_response(
-                await pages.decide(token, form=form, csrf_cookie=cookie)
+                await pages.decide(token, form=form, csrf_cookie=cookie, json_mode=json_mode)
             )
         except ReauthenticationRequired as exc:
+            if json_mode:
+                answer = _reauthentication_json(exc, request)
+                if answer is not None:
+                    return answer
             redirect = _reauthentication(exc, request)
             if redirect is not None:
                 return redirect
@@ -107,18 +126,23 @@ def mount_delegated_pages(
     async def execute(token: str, request: Request) -> Response:
         cookie = request.cookies.get(pages.csrf.cookie_name)
         form = await _form(request)
+        json_mode = wants_json(request.headers)
         try:
             return _to_response(
-                await pages.execute(token, form=form, csrf_cookie=cookie)
+                await pages.execute(token, form=form, csrf_cookie=cookie, json_mode=json_mode)
             )
         except ReauthenticationRequired as exc:
+            if json_mode:
+                answer = _reauthentication_json(exc, request)
+                if answer is not None:
+                    return answer
             redirect = _reauthentication(exc, request)
             if redirect is not None:
                 return redirect
             raise
 
     async def result(token: str, request: Request) -> Response:
-        return _to_response(await pages.result(token))
+        return _to_response(await pages.result(token, json_mode=wants_json(request.headers)))
 
     app.add_api_route(
         f"{base}/{{token}}",

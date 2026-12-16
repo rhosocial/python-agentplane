@@ -73,6 +73,27 @@ ends) after its last 1.0-line release. The platform's OAuth 2.1 issuer is
 **Keycloak** (local Docker deployment) — the self-hosted `python-authserver`
 project was sealed on 2026-11-06 in favor of it.
 
+### Delegated confirmation pages confirm in place
+
+A delegated action link is redeemable once, and the redemption happens in the
+submission. The page therefore answers the submission instead of navigating to
+it: the form is submitted with `fetch`, the button is disabled while the
+request is in flight, and the outcome appears under the form. Reloading or
+going back can no longer reopen a consumed URL and report "this link has
+expired" for an operation that succeeded.
+
+`POST /auth/delegated/{token}` (and `/execute`, and `GET .../result`) answers
+JSON when the request carries `Accept: application/json` or
+`X-Requested-With: XMLHttpRequest`, and HTML otherwise (the no-JS fallback).
+Both tracks and both adapters share one contract —
+`shell/web/delegated_json.py`: `state`, `decision`, `error_code`,
+`error_message`, `purpose`, `redirect` (step-up only), `csrf_token` (only when
+rotated), `note`, plus `result` when an execution produced one. A resubmission
+reports the state the link reached rather than a 410; a payload result is still
+handed out exactly once. The only navigation the page performs is the step-up
+URL the server asks for with `redirect`; `ReauthenticationRequired` remains a
+303 for the HTML path and a 403 + `redirect` for the JSON path.
+
 ## License
 
 Apache-2.0

@@ -1,8 +1,9 @@
 <!doctype html>
-<html lang="en">
+<html lang="{{ locale|default('en')|replace('_', '-') }}" dir="{{ 'rtl' if locale|default('en') == 'ar' else 'ltr' }}">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex">
   <title>Confirm action: {{ purpose }}</title>
 </head>
 <body>
@@ -22,14 +23,110 @@
       <dt>{{ name }}</dt><dd>{{ value }}</dd>
       {% endfor %}
     </dl>
-    <form method="post" action="{{ form_path }}">
+
+    {# One page: the submission is answered in place. The form still works
+       without JavaScript, where it navigates to the POST result. #}
+    <noscript>
+      <p>JavaScript is disabled. Enabling it keeps the answer on this page; the
+      form below still submits, but it will navigate away.</p>
+    </noscript>
+
+    <form method="post" action="{{ form_path }}" data-delegated-form>
       <input type="hidden" name="{{ csrf_field }}" value="{{ csrf_token }}">
       {% for name, value in fields.items() %}
       <label>{{ name }} <input name="{{ name }}" value="{{ value }}"></label>
       {% endfor %}
       <button type="submit" name="decision" value="approve">Approve</button>
       <button type="submit" name="decision" value="deny">Deny</button>
+      <p data-delegated-status role="status" aria-live="polite" hidden></p>
+      <pre data-delegated-result hidden></pre>
     </form>
+
+    <template data-delegated-messages>
+      <span data-state="approved">Approved. The action can still be executed within its grant window.</span>
+      <span data-state="denied">Denied. Nothing was executed.</span>
+      <span data-state="completed">Done. The action was carried out.</span>
+      <span data-state="failed">The request could not be completed.</span>
+      <span data-state="expired">This link has expired. Ask for a fresh one.</span>
+      <span data-state="invalid">This link is invalid or was already used.</span>
+    </template>
   </main>
+  <script>
+    /* The confirmation page answers in place: no navigation after a submit,
+     * so a redeemed link is never reopened. The only navigation left is a
+     * step-up redirect the server explicitly asked for. */
+    (function () {
+      "use strict";
+      var form = document.querySelector("form[data-delegated-form]");
+      var template = document.querySelector("template[data-delegated-messages]");
+      if (!form || !template || typeof window.fetch !== "function") { return; }
+      var messages = {};
+      Array.prototype.forEach.call(template.content.querySelectorAll("[data-state]"), function (node) {
+        messages[node.getAttribute("data-state")] = node.textContent.trim();
+      });
+      var terminal = ["approved", "denied", "completed", "expired", "invalid"];
+      var status = form.querySelector("[data-delegated-status]");
+      var result = form.querySelector("[data-delegated-result]");
+      var controls = form.querySelectorAll("button, input, select, textarea");
+      var done = false;
+
+      function setBusy(busy) {
+        Array.prototype.forEach.call(controls, function (control) {
+          control.disabled = busy;
+        });
+      }
+      function show(text) {
+        status.textContent = text;
+        status.hidden = !text;
+      }
+      function showResult(value) {
+        if (!result || value === undefined || value === null) { return; }
+        result.textContent = typeof value === "string" ? value : JSON.stringify(value, null, 2);
+        result.hidden = false;
+      }
+      function finish(data) {
+        if (data.error_message) {
+          show(data.error_message);
+        } else {
+          show(messages[data.state] || messages.failed);
+        }
+        showResult(data.result);
+        if (terminal.indexOf(data.state) !== -1) {
+          done = true;
+          setBusy(true);
+        } else {
+          setBusy(false);
+        }
+      }
+
+      form.addEventListener("submit", function (event) {
+        event.preventDefault();
+        if (done) { return; }
+        var body = new FormData(form);
+        if (event.submitter && event.submitter.name) {
+          body.append(event.submitter.name, event.submitter.value);
+        }
+        setBusy(true);
+        show("");
+        fetch(form.getAttribute("action"), {
+          method: "POST",
+          body: body,
+          credentials: "same-origin",
+          headers: {"Accept": "application/json", "X-Requested-With": "XMLHttpRequest"}
+        }).then(function (response) {
+          return response.json();
+        }).then(function (data) {
+          if (data.redirect) {
+            window.location.assign(data.redirect);
+            return;
+          }
+          finish(data);
+        }).catch(function () {
+          show(messages.failed);
+          setBusy(false);
+        });
+      });
+    })();
+  </script>
 </body>
 </html>

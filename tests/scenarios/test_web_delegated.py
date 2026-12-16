@@ -74,6 +74,18 @@ class ShowForm(Action):
         return {"form": "card"}
 
 
+class FetchSecret(Action):
+    def run(self, ctx: ActionContext) -> dict[str, Any]:
+        SECRET_CALLS.append(dict(ctx.input))
+        return {"secret": ctx.input.get("secret")}
+
+
+class AsyncFetchSecret(AsyncAction):
+    async def run(self, ctx: ActionContext) -> dict[str, Any]:
+        SECRET_CALLS.append(dict(ctx.input))
+        return {"secret": ctx.input.get("secret")}
+
+
 class SaveCard(Action):
     def run(self, ctx: ActionContext) -> dict[str, Any]:
         SAVED.append(dict(ctx.input))
@@ -81,6 +93,7 @@ class SaveCard(Action):
 
 
 CARD_CALLS: list[dict[str, Any]] = []
+SECRET_CALLS: list[dict[str, Any]] = []
 AUDITS: list[tuple[str, str, bool, str]] = []
 SAVED: list[dict[str, Any]] = []
 
@@ -98,12 +111,29 @@ def _usage() -> UsageEntry:
     )
 
 
-def _sync_app(step_up: Any = None) -> Flask:
+def _payload_usage() -> UsageEntry:
+    """A purpose whose answer is a one-time payload."""
+    return UsageEntry(
+        purpose="fetch_secret",
+        ttl_seconds=60,
+        target="secret.fetch",
+        param_mapping={"who": "user", "secret": "secret"},
+        result_mode="payload",
+    )
+
+
+def _reset() -> None:
     CARD_CALLS.clear()
+    SECRET_CALLS.clear()
     AUDITS.clear()
     SAVED.clear()
+
+
+def _sync_app(step_up: Any = None) -> Flask:
+    _reset()
     store = InMemoryDelegatedLinkStore(base_url="https://web.example")
     store.register_usage(_usage())
+    store.register_usage(_payload_usage())
     issue, state, status, purposes = delegated_link_specs(
         store, issue_scope=SCOPE, state_scope=SCOPE
     )
@@ -120,6 +150,15 @@ def _sync_app(step_up: Any = None) -> Flask:
                 spec=ActionSpec(
                     id="card.update",
                     action=UpdateCard(),
+                    track="sync",
+                    credential="none",
+                ),
+                surface="target",
+            ),
+            MountedAction(
+                spec=ActionSpec(
+                    id="secret.fetch",
+                    action=FetchSecret(),
                     track="sync",
                     credential="none",
                 ),
@@ -168,10 +207,10 @@ def _sync_app(step_up: Any = None) -> Flask:
 
 
 def _async_app(step_up: Any = None) -> FastAPI:
-    CARD_CALLS.clear()
-    AUDITS.clear()
-    SAVED.clear()
-    store = AsyncInMemoryDelegatedLinkStore(base_url="https://web.example", usages=(_usage(),))
+    _reset()
+    store = AsyncInMemoryDelegatedLinkStore(
+        base_url="https://web.example", usages=(_usage(), _payload_usage())
+    )
     issue, state, status, purposes = async_delegated_link_specs(
         store, issue_scope=SCOPE, state_scope=SCOPE
     )
@@ -188,6 +227,15 @@ def _async_app(step_up: Any = None) -> FastAPI:
                 spec=ActionSpec(
                     id="card.update",
                     action=AsyncUpdateCard(),
+                    track="async",
+                    credential="none",
+                ),
+                surface="target",
+            ),
+            AsyncMountedAction(
+                spec=ActionSpec(
+                    id="secret.fetch",
+                    action=AsyncFetchSecret(),
                     track="async",
                     credential="none",
                 ),
@@ -220,10 +268,12 @@ def _json(response: Any) -> Any:
     return value() if callable(value) else value
 
 
-def _issue(client: Any) -> str:
+def _issue(client: Any, purpose: str = "update_card", fields: dict[str, Any] | None = None) -> str:
+    body: dict[str, Any] = {"purpose": purpose, "subject": "alice"}
+    body.update(fields if fields is not None else {"card": "4111"})
     response = client.post(
         "/auth/delegated-links",
-        json={"purpose": "update_card", "subject": "alice", "card": "4111"},
+        json=body,
         headers=BEARER,
     )
     assert response.status_code == 200, response.text
@@ -259,7 +309,14 @@ def _assert_full_flow(client: Any) -> None:
     assert _state(client, token) == "completed"
 
     assert client.get(f"/auth/delegated/{token}").status_code == 410
-    assert client.post(f"/auth/delegated/{token}", data={"csrf_token": csrf}).status_code == 410
+
+    # A resubmit after redemption reads the state it reached; it neither
+    # decides again nor runs the target again, and it is not a 410.
+    again = client.post(f"/auth/delegated/{token}", data={"csrf_token": csrf})
+    assert again.status_code == 200, again.text
+    assert CARD_CALLS == [{"who": "alice", "card": "4111"}]
+    assert _state(client, token) == "completed"
+    assert "Action completed" in _body(again)
 
 
 def _assert_csrf_refused(client: Any) -> None:
@@ -416,6 +473,308 @@ def test_fastapi_step_up_redirects_instead_of_showing_a_403() -> None:
     response = client.post(f"/auth/delegated/{token}", data={"csrf_token": csrf})
 
     assert response.status_code == 303
-    assert response.headers["location"].startswith(
-        "https://app.example/auth/step-up?next="
+    assert response.headers["location"].startswith("https://app.example/auth/step-up?next=")
+
+
+# --- the in-place JSON answer (what the page's fetch reads) -------------------
+
+#: The keys the page script may rely on; all of them are always present.
+JSON_KEYS = {
+    "state",
+    "decision",
+    "error_code",
+    "error_message",
+    "purpose",
+    "redirect",
+    "csrf_token",
+    "note",
+}
+JSON_HEADERS = {"Accept": "application/json"}
+
+
+def _test_client(factory: Any) -> Any:
+    app = factory()
+    return app.test_client() if isinstance(app, Flask) else TestClient(app)
+
+
+def _assert_json_success(client: Any) -> None:
+    token = _issue(client)
+    csrf = _csrf(_body(client.get(f"/auth/delegated/{token}")))
+
+    response = client.post(
+        f"/auth/delegated/{token}", data={"csrf_token": csrf}, headers=JSON_HEADERS
     )
+
+    assert response.status_code == 200, response.text
+    assert response.headers["content-type"].startswith("application/json")
+    payload = _json(response)
+    assert JSON_KEYS <= set(payload)
+    assert payload["state"] == "completed"
+    assert payload["decision"] == "approve"
+    assert payload["purpose"] == "update_card"
+    assert payload["error_code"] is None
+    assert payload["redirect"] is None
+    assert CARD_CALLS == [{"who": "alice", "card": "4111"}]
+
+    # Resubmitting is an idempotent read: same answer, one execution.
+    again = client.post(
+        f"/auth/delegated/{token}",
+        data={"csrf_token": csrf, "decision": "deny"},
+        headers=JSON_HEADERS,
+    )
+    assert again.status_code == 200, again.text
+    assert _json(again)["state"] == "completed"
+    assert CARD_CALLS == [{"who": "alice", "card": "4111"}]
+    assert _state(client, token) == "completed"
+
+    # ``none`` mode still answers a result read with the state, not a 410.
+    result = client.get(f"/auth/delegated/{token}/result", headers=JSON_HEADERS)
+    assert result.status_code == 200, result.text
+    read = _json(result)
+    assert read["state"] == "completed"
+    assert read["note"] == "This purpose does not return a result."
+    assert "result" not in read
+
+
+def _assert_json_deny(client: Any) -> None:
+    token = _issue(client)
+    csrf = _csrf(_body(client.get(f"/auth/delegated/{token}")))
+
+    response = client.post(
+        f"/auth/delegated/{token}",
+        data={"csrf_token": csrf, "decision": "deny"},
+        headers=JSON_HEADERS,
+    )
+
+    assert response.status_code == 200, response.text
+    payload = _json(response)
+    assert payload["state"] == "denied"
+    assert payload["decision"] == "deny"
+    assert CARD_CALLS == []
+    assert _state(client, token) == "denied"
+
+
+def _assert_json_csrf_refused(client: Any) -> None:
+    token = _issue(client)
+    client.get(f"/auth/delegated/{token}")  # issues the cookie
+
+    response = client.post(f"/auth/delegated/{token}", data={}, headers=JSON_HEADERS)
+
+    assert response.status_code == 403, response.text
+    payload = _json(response)
+    assert set(payload) == JSON_KEYS
+    assert payload["state"] == "failed"
+    assert payload["error_code"] == "forbidden"
+    assert payload["error_message"] == "CSRF token missing or mismatched."
+    assert CARD_CALLS == []
+    assert _state(client, token) == "pending"
+
+
+def _assert_json_invalid_link(client: Any) -> None:
+    # A valid cookie first: CSRF is checked before a link is looked up.
+    issued = _issue(client)
+    csrf = _csrf(_body(client.get(f"/auth/delegated/{issued}")))
+    response = client.post(
+        "/auth/delegated/not-a-link", data={"csrf_token": csrf}, headers=JSON_HEADERS
+    )
+
+    assert response.status_code == 410, response.text
+    payload = _json(response)
+    assert payload["state"] == "invalid"
+    assert payload["error_code"] == "delegation.invalid"
+    assert payload["purpose"] is None
+
+
+def _assert_json_result_is_one_time(client: Any) -> None:
+    token = _issue(client, "fetch_secret", {"secret": "s3"})
+    csrf = _csrf(_body(client.get(f"/auth/delegated/{token}")))
+    done = client.post(f"/auth/delegated/{token}", data={"csrf_token": csrf}, headers=JSON_HEADERS)
+    assert done.status_code == 200, done.text
+    assert _json(done)["result"] == {"secret": "s3"}
+
+    first = client.get(f"/auth/delegated/{token}/result", headers=JSON_HEADERS)
+    assert first.status_code == 200, first.text
+    assert _json(first)["result"] == {"secret": "s3"}
+
+    second = client.get(f"/auth/delegated/{token}/result", headers=JSON_HEADERS)
+    assert second.status_code == 200, second.text
+    read = _json(second)
+    assert "result" not in read
+    assert read["state"] == "completed"
+    assert read["note"].startswith("This result could be read once")
+
+
+def _assert_json_step_up(client: Any) -> None:
+    from urllib.parse import quote
+
+    token = _issue(client)
+    csrf = _csrf(_body(client.get(f"/auth/delegated/{token}")))
+
+    response = client.post(
+        f"/auth/delegated/{token}", data={"csrf_token": csrf}, headers=JSON_HEADERS
+    )
+
+    assert response.status_code == 403, response.text
+    payload = _json(response)
+    assert payload["state"] == "failed"
+    assert payload["error_code"] == "reauthentication_required"
+    assert payload["redirect"].startswith("https://app.example/auth/step-up?next=")
+    assert quote(f"/auth/delegated/{token}", safe="") in payload["redirect"]
+    assert CARD_CALLS == []
+    assert _state(client, token) == "pending"
+
+
+@pytest.mark.parametrize(
+    "factory",
+    [
+        pytest.param(_sync_app, id="flask"),
+        pytest.param(_async_app, id="fastapi"),
+    ],
+)
+def test_json_success_is_one_page_and_idempotent(factory: Any) -> None:
+    _assert_json_success(_test_client(factory))
+
+
+@pytest.mark.parametrize(
+    "factory",
+    [
+        pytest.param(_sync_app, id="flask"),
+        pytest.param(_async_app, id="fastapi"),
+    ],
+)
+def test_json_deny_is_terminal(factory: Any) -> None:
+    _assert_json_deny(_test_client(factory))
+
+
+@pytest.mark.parametrize(
+    "factory",
+    [
+        pytest.param(_sync_app, id="flask"),
+        pytest.param(_async_app, id="fastapi"),
+    ],
+)
+def test_json_csrf_refusal(factory: Any) -> None:
+    _assert_json_csrf_refused(_test_client(factory))
+
+
+@pytest.mark.parametrize(
+    "factory",
+    [
+        pytest.param(_sync_app, id="flask"),
+        pytest.param(_async_app, id="fastapi"),
+    ],
+)
+def test_json_invalid_link_is_a_410(factory: Any) -> None:
+    _assert_json_invalid_link(_test_client(factory))
+
+
+@pytest.mark.parametrize(
+    "factory",
+    [
+        pytest.param(_sync_app, id="flask"),
+        pytest.param(_async_app, id="fastapi"),
+    ],
+)
+def test_json_payload_result_is_one_time(factory: Any) -> None:
+    _assert_json_result_is_one_time(_test_client(factory))
+
+
+def test_flask_json_step_up_returns_a_redirect_url() -> None:
+    from rhosocial.agentplane import ReauthenticationRequired
+
+    def step_up(ctx: ActionContext) -> None:
+        raise ReauthenticationRequired(
+            "fresh sign-in required",
+            redirect_url="https://app.example/auth/step-up",
+        )
+
+    _assert_json_step_up(_sync_app(step_up=step_up).test_client())
+
+
+def test_fastapi_json_step_up_returns_a_redirect_url() -> None:
+    from rhosocial.agentplane import ReauthenticationRequired
+
+    async def step_up(ctx: ActionContext) -> None:
+        raise ReauthenticationRequired(
+            "fresh sign-in required",
+            redirect_url="https://app.example/auth/step-up",
+        )
+
+    _assert_json_step_up(TestClient(_async_app(step_up=step_up)))
+
+
+# --- the page itself (static render: no browser, no login) --------------------
+
+
+def _render_view(locale: str = "en") -> str:
+    from rhosocial.agentplane.shell.web.base import environment
+
+    return (
+        environment()
+        .get_template("delegated_view.html")
+        .render(
+            purpose="update_card",
+            expires_at="2026-12-16 12:48 UTC",
+            fields={"card": "4111"},
+            reason_labels=(),
+            form_path="/auth/delegated/abc",
+            csrf_field="csrf_token",
+            csrf_token="csrf-value",
+            locale=locale,
+        )
+    )
+
+
+def test_the_confirmation_page_answers_in_place() -> None:
+    html = _render_view()
+
+    # The form keeps a real action for the no-JS fallback, and is claimed by
+    # the script so its submit is answered without navigating.
+    assert 'method="post"' in html
+    assert "data-delegated-form" in html
+    assert "fetch(" in html
+    assert '"Accept": "application/json"' in html
+    # The CSRF field is still posted, and the answer lands in the page.
+    assert 'name="csrf_token" value="csrf-value"' in html
+    assert "data-delegated-status" in html
+    assert "data-delegated-messages" in html
+    # A reader without JavaScript is told what changes, and the form still works.
+    assert "<noscript>" in html
+
+
+def test_the_only_navigation_is_the_step_up_redirect() -> None:
+    html = _render_view()
+
+    assert html.count("location.assign") == 1
+    assert "window.location.assign(data.redirect)" in html
+
+
+def test_the_page_follows_the_reading_direction() -> None:
+    assert 'dir="rtl"' in _render_view("ar")
+    assert 'dir="ltr"' in _render_view("en")
+
+
+@pytest.mark.parametrize(
+    "state",
+    ["approved", "denied", "completed", "failed", "expired", "invalid"],
+)
+def test_the_terminal_page_explains_every_state(state: str) -> None:
+    from rhosocial.agentplane.shell.web.base import environment
+
+    html = (
+        environment()
+        .get_template("delegated_terminal.html")
+        .render(
+            state=state,
+            purpose="update_card",
+            decision="approve",
+            error_code=None,
+            error_message=None,
+            result="",
+            note="",
+            locale="en",
+        )
+    )
+
+    assert "<main>" in html
+    assert "href" not in html  # nothing to click back into a consumed link
