@@ -484,6 +484,26 @@ class LinkStatus:
     #: The link's own parameters, as issued. They are what an execution maps.
     fields: Mapping[str, Any] = field(default_factory=dict)
 
+    def as_dict(self) -> dict[str, Any]:
+        """The public projection, with timestamps as ISO strings."""
+        return {
+            "token": self.token,
+            "state": self.state,
+            "purpose": self.purpose,
+            "decision": self.decision,
+            "link_expires_at": (
+                self.link_expires_at.isoformat() if self.link_expires_at else None
+            ),
+            "grant_expires_at": (
+                self.grant_expires_at.isoformat() if self.grant_expires_at else None
+            ),
+            "executions": self.executions,
+            "max_executions": self.max_executions,
+            "result_mode": self.result_mode,
+            "result_available": self.result_available,
+            "result": self.result,
+        }
+
 
 @dataclass(frozen=True)
 class DelegationEvent:

@@ -144,7 +144,7 @@ async def test_wait_never_returns_private_link_fields() -> None:
 
 async def test_request_action_returns_only_public_link_facts() -> None:
     store = _store()
-    request, _, _ = async_delegated_mcp_specs(store)
+    request, _, _, _ = async_delegated_mcp_specs(store)
     raw = {"purpose": "update_card", "card": "4111"}
 
     result = await request.action.run(
@@ -169,6 +169,7 @@ def test_mcp_specs_are_well_formed() -> None:
         "delegated.request",
         "delegated.wait",
         "delegated.purposes",
+        "delegated.status",
     ]
     for spec in specs:
         assert spec.track == "async"

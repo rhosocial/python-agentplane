@@ -104,7 +104,9 @@ def _sync_app(step_up: Any = None) -> Flask:
     SAVED.clear()
     store = InMemoryDelegatedLinkStore(base_url="https://web.example")
     store.register_usage(_usage())
-    issue, state, purposes = delegated_link_specs(store, issue_scope=SCOPE, state_scope=SCOPE)
+    issue, state, status, purposes = delegated_link_specs(
+        store, issue_scope=SCOPE, state_scope=SCOPE
+    )
     application = Application(
         title="web-sync",
         settings=None,
@@ -112,6 +114,7 @@ def _sync_app(step_up: Any = None) -> Flask:
         actions=(
             MountedAction(spec=issue, surface="rest"),
             MountedAction(spec=state, surface="rest"),
+            MountedAction(spec=status, surface="rest"),
             MountedAction(spec=purposes, surface="rest"),
             MountedAction(
                 spec=ActionSpec(
@@ -169,7 +172,9 @@ def _async_app(step_up: Any = None) -> FastAPI:
     AUDITS.clear()
     SAVED.clear()
     store = AsyncInMemoryDelegatedLinkStore(base_url="https://web.example", usages=(_usage(),))
-    issue, state, purposes = async_delegated_link_specs(store, issue_scope=SCOPE, state_scope=SCOPE)
+    issue, state, status, purposes = async_delegated_link_specs(
+        store, issue_scope=SCOPE, state_scope=SCOPE
+    )
     application = AsyncApplication(
         title="web-async",
         settings=None,
@@ -177,6 +182,7 @@ def _async_app(step_up: Any = None) -> FastAPI:
         actions=(
             AsyncMountedAction(spec=issue, surface="rest"),
             AsyncMountedAction(spec=state, surface="rest"),
+            AsyncMountedAction(spec=status, surface="rest"),
             AsyncMountedAction(spec=purposes, surface="rest"),
             AsyncMountedAction(
                 spec=ActionSpec(

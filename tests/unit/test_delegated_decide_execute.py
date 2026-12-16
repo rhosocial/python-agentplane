@@ -7,6 +7,7 @@ from datetime import datetime, timedelta, timezone
 
 import pytest
 
+from rhosocial.agentplane.context import ActionContext
 from rhosocial.agentplane.errors import StateConflict
 from rhosocial.agentplane.security.delegated.base import (
     DECISION_APPROVE,
@@ -244,3 +245,34 @@ async def test_the_async_store_has_the_same_transitions() -> None:
         EVENT_EXECUTED,
         EVENT_COMPLETED,
     ]
+
+
+async def test_the_status_tool_reports_the_bounded_view() -> None:
+    from rhosocial.agentplane.security.delegated.actions.async_ import AsyncLinkStatus
+    from rhosocial.agentplane.security.delegated.base import DelegatedStateInput
+
+    clock = Clock()
+    store = AsyncInMemoryDelegatedLinkStore(usages=(_usage(),), clock=clock)
+    link = await store.issue(
+        purpose="rotate-token", requester="agent-1", name="alice"
+    )
+    action = AsyncLinkStatus(store)
+
+    unknown = await action.run(
+        ActionContext(input=DelegatedStateInput("nope"))
+    )
+    assert unknown == {"token": "nope", "state": "unknown"}
+
+    await store.decide(link.uuid, decision=DECISION_APPROVE, subject="alice")
+    result = await action.run(
+        ActionContext(
+            input=DelegatedStateInput(link.uuid),
+            transport={"requester": "agent-1"},
+        )
+    )
+
+    assert result["state"] == "approved"
+    assert result["decision"] == "approve"
+    assert result["executions"] == 0
+    assert result["grant_expires_at"] == (NOW + timedelta(seconds=60)).isoformat()
+    assert result["result_available"] is False

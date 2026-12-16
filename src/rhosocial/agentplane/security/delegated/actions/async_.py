@@ -142,6 +142,20 @@ async def _sleep(
         await asyncio.sleep(delay)
 
 
+class AsyncLinkStatus(AsyncAction):
+    """The requester's bounded view of one link (delegated_status)."""
+
+    def __init__(self, store: AsyncDelegatedLinkStore) -> None:
+        self._store = store
+
+    async def run(self, ctx: ActionContext) -> dict[str, Any]:
+        data: DelegatedStateInput = ctx.input
+        status = await self._store.status(data.token, requester=actor_requester(ctx))
+        if status is None:
+            return {"token": data.token, "state": "unknown"}
+        return status.as_dict()
+
+
 class AsyncListDelegatedPurposes(AsyncAction):
     """Describe the registered purposes and the reasons each accepts.
 
@@ -192,6 +206,17 @@ def async_delegated_link_specs(
             scopes=frozenset({state_scope}),
             effect="read",
             rest=RestBinding(path=f"{prefix}/{{token}}/state", method="GET"),
+        ),
+        ActionSpec(
+            id="delegated.status",
+            action=AsyncLinkStatus(store),
+            track="async",
+            summary="report a delegated link's bounded status",
+            input=DelegatedStateInput,
+            scopes=frozenset({state_scope}),
+            effect="read",
+            idempotent=True,
+            rest=RestBinding(path=f"{prefix}/{{token}}/status", method="GET"),
         ),
         ActionSpec(
             id="delegated.purposes",
@@ -258,5 +283,20 @@ def async_delegated_mcp_specs(
             idempotent=True,
             surfaces=frozenset({"mcp"}),
             mcp=McpBinding(tool="delegated_purposes"),
+        ),
+        ActionSpec(
+            id="delegated.status",
+            action=AsyncLinkStatus(store),
+            track="async",
+            summary=(
+                "report a delegated link's status without waiting: state, "
+                "decision, grant window, executions and an available result"
+            ),
+            input=DelegatedStateInput,
+            scopes=frozenset(),
+            effect="read",
+            idempotent=True,
+            surfaces=frozenset({"mcp"}),
+            mcp=McpBinding(tool="delegated_status"),
         ),
     )
