@@ -474,6 +474,11 @@ class LinkStatus:
     subject: str | None = None
     requester: str | None = None
     decision: str | None = None
+    #: Why an execution failed. ``None`` until a link has failed, and the
+    #: semantic code the shell can explain without guessing (`forbidden`,
+    #: `validation_error`, ...). A failed link without this would make the
+    #: caller go back to the page to learn what to fix.
+    error_code: str | None = None
     link_expires_at: datetime | None = None
     grant_expires_at: datetime | None = None
     executions: int = 0
@@ -491,6 +496,7 @@ class LinkStatus:
             "state": self.state,
             "purpose": self.purpose,
             "decision": self.decision,
+            "error_code": self.error_code,
             "link_expires_at": (
                 self.link_expires_at.isoformat() if self.link_expires_at else None
             ),

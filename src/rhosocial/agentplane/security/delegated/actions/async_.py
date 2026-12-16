@@ -96,9 +96,10 @@ class AsyncWaitForDelegatedLink(AsyncAction):
         data: DelegatedWaitInput = ctx.input
         deadline = _now(self._clock) + data.timeout
         while True:
-            state = await self._store.state(data.token)
-            if state is None:
+            view = await self._store.status(data.token)
+            if view is None:
                 return {"status": "invalid", "data": None}
+            state = view.state
             if state in ("approved", "executed", "completed"):
                 await _complete_elicitation(ctx, data.token)
                 return {"status": "completed", "data": {"uuid": data.token}}
@@ -107,7 +108,12 @@ class AsyncWaitForDelegatedLink(AsyncAction):
                 return {"status": "declined", "data": None}
             if state in ("failed", "cancelled"):
                 await _complete_elicitation(ctx, data.token)
-                return {"status": state, "data": None}
+                outcome: dict[str, Any] = {"status": state, "data": None}
+                if view.error_code:
+                    # A failure without its reason makes the caller open the
+                    # page just to learn what to fix.
+                    outcome["error_code"] = view.error_code
+                return outcome
             if state == "expired":
                 await _complete_elicitation(ctx, data.token)
                 return {"status": "expired", "data": None}
@@ -290,7 +296,8 @@ def async_delegated_mcp_specs(
             track="async",
             summary=(
                 "report a delegated link's status without waiting: state, "
-                "decision, grant window, executions and an available result"
+                "decision, failure reason, grant window, executions and an "
+                "available result"
             ),
             input=DelegatedStateInput,
             scopes=frozenset(),

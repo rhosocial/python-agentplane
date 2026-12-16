@@ -10,6 +10,7 @@ import pytest
 from rhosocial.agentplane import (
     ActionContext,
     DelegatedIssueInput,
+    DelegatedStateInput,
     DelegatedWaitInput,
     UsageEntry,
     ValidationError,
@@ -128,6 +129,34 @@ async def test_unknown_token_is_invalid() -> None:
     result = await _wait(_action(_store(), FakeClock()), "nope", timeout=5)
 
     assert result == {"status": "invalid", "data": None}
+
+
+async def test_a_failed_execution_reports_its_reason() -> None:
+    store = _store()
+    link = await store.issue(purpose="update_card")
+    await store.decide(link.uuid, decision="approve")
+    await store.execute(link.uuid)
+    await store.finish(link.uuid, ok=False, error_code="forbidden")
+
+    result = await _wait(_action(store, FakeClock()), link.uuid, timeout=5)
+
+    assert result == {"status": "failed", "data": None, "error_code": "forbidden"}
+
+
+async def test_status_reports_the_failure_reason() -> None:
+    store = _store()
+    link = await store.issue(purpose="update_card")
+    await store.decide(link.uuid, decision="approve")
+    await store.execute(link.uuid)
+    await store.finish(link.uuid, ok=False, error_code="forbidden")
+
+    _, _, _, status_spec = async_delegated_mcp_specs(store)
+    result = await status_spec.action.run(
+        ActionContext(input=DelegatedStateInput(link.uuid))
+    )
+
+    assert result["state"] == "failed"
+    assert result["error_code"] == "forbidden"
 
 
 async def test_wait_never_returns_private_link_fields() -> None:

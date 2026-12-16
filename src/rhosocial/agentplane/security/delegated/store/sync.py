@@ -379,6 +379,7 @@ class InMemoryDelegatedLinkStore:
             subject=rec.get("subject"),
             requester=rec.get("requester"),
             decision=rec.get("decision"),
+            error_code=rec.get("error_code"),
             link_expires_at=rec.get("expires_at"),
             grant_expires_at=rec.get("grant_expires_at"),
             executions=rec.get("executions", 0),
