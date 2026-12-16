@@ -21,6 +21,8 @@ class AsyncDelegatedLinkStore(Protocol):
 
     async def get_usage(self, purpose: str) -> UsageEntry | None: ...
 
+    async def list_usages(self) -> tuple[UsageEntry, ...]: ...
+
     async def issue(
         self,
         *,
@@ -64,6 +66,9 @@ class AsyncInMemoryDelegatedLinkStore:
 
     async def get_usage(self, purpose: str) -> UsageEntry | None:
         return self._usages.get(purpose)
+
+    async def list_usages(self) -> tuple[UsageEntry, ...]:
+        return tuple(self._usages.values())
 
     async def issue(
         self,

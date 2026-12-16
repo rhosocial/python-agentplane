@@ -15,11 +15,14 @@ from typing import Any
 from ....action.async_ import AsyncAction
 from ....actions import ActionSpec, McpBinding, RestBinding
 from ....context import ActionContext
+from ....errors import NotFound
 from ..base import (
     DEFAULT_POLL_INTERVAL,
     DelegatedIssueInput,
+    DelegatedPurposesInput,
     DelegatedStateInput,
     DelegatedWaitInput,
+    describe_usage,
 )
 from ..store.async_ import AsyncDelegatedLinkStore
 
@@ -109,6 +112,27 @@ async def _sleep(
         await asyncio.sleep(delay)
 
 
+class AsyncListDelegatedPurposes(AsyncAction):
+    """Describe the registered purposes and the reasons each accepts.
+
+    The vocabulary is data, not a schema: a code can be added or retired
+    without editing a tool definition, and a caller reads the current list at
+    call time.
+    """
+
+    def __init__(self, store: AsyncDelegatedLinkStore) -> None:
+        self._store = store
+
+    async def run(self, ctx: ActionContext) -> dict[str, Any]:
+        data: DelegatedPurposesInput = ctx.input
+        usages = await self._store.list_usages()
+        if data.purpose:
+            usages = tuple(u for u in usages if u.purpose == data.purpose)
+            if not usages:
+                raise NotFound(f"no such delegated purpose: {data.purpose}")
+        return {"purposes": [describe_usage(u, data.locale) for u in usages]}
+
+
 def async_delegated_link_specs(
     store: AsyncDelegatedLinkStore,
     *,
@@ -138,6 +162,17 @@ def async_delegated_link_specs(
             scopes=frozenset({state_scope}),
             effect="read",
             rest=RestBinding(path=f"{prefix}/{{token}}/state", method="GET"),
+        ),
+        ActionSpec(
+            id="delegated.purposes",
+            action=AsyncListDelegatedPurposes(store),
+            track="async",
+            summary="list delegated purposes and their reason vocabularies",
+            input=DelegatedPurposesInput,
+            scopes=frozenset({state_scope}),
+            effect="read",
+            idempotent=True,
+            rest=RestBinding(path=f"{prefix}/purposes", method="GET"),
         ),
     )
 
@@ -178,5 +213,20 @@ def async_delegated_mcp_specs(
             idempotent=True,
             surfaces=frozenset({"mcp"}),
             mcp=McpBinding(tool="delegated_wait"),
+        ),
+        ActionSpec(
+            id="delegated.purposes",
+            action=AsyncListDelegatedPurposes(store),
+            track="async",
+            summary=(
+                "list delegated purposes and the reason codes each accepts; "
+                "read this before choosing reason_codes"
+            ),
+            input=DelegatedPurposesInput,
+            scopes=frozenset(),
+            effect="read",
+            idempotent=True,
+            surfaces=frozenset({"mcp"}),
+            mcp=McpBinding(tool="delegated_purposes"),
         ),
     )

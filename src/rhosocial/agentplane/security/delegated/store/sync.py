@@ -25,6 +25,8 @@ class DelegatedLinkStore(Protocol):
 
     def get_usage(self, purpose: str) -> UsageEntry | None: ...
 
+    def list_usages(self) -> tuple[UsageEntry, ...]: ...
+
     def issue(
         self,
         *,
@@ -68,6 +70,9 @@ class InMemoryDelegatedLinkStore:
 
     def get_usage(self, purpose: str) -> UsageEntry | None:
         return self._usages.get(purpose)
+
+    def list_usages(self) -> tuple[UsageEntry, ...]:
+        return tuple(self._usages.values())
 
     def issue(
         self,

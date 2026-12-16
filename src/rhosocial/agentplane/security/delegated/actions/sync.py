@@ -15,7 +15,13 @@ from typing import Any
 from ....action.sync import Action
 from ....actions import ActionSpec, RestBinding
 from ....context import ActionContext
-from ..base import DelegatedIssueInput, DelegatedStateInput
+from ....errors import NotFound
+from ..base import (
+    DelegatedIssueInput,
+    DelegatedPurposesInput,
+    DelegatedStateInput,
+    describe_usage,
+)
 from ..store.sync import DelegatedLinkStore
 
 DEFAULT_PREFIX = "/auth/delegated-links"
@@ -50,6 +56,22 @@ class LinkState(Action):
         return {"state": self._store.state(data.token) or "unknown"}
 
 
+class ListDelegatedPurposes(Action):
+    """Describe the registered purposes and the reasons each accepts."""
+
+    def __init__(self, store: DelegatedLinkStore) -> None:
+        self._store = store
+
+    def run(self, ctx: ActionContext) -> dict[str, Any]:
+        data: DelegatedPurposesInput = ctx.input
+        usages = self._store.list_usages()
+        if data.purpose:
+            usages = tuple(u for u in usages if u.purpose == data.purpose)
+            if not usages:
+                raise NotFound(f"no such delegated purpose: {data.purpose}")
+        return {"purposes": [describe_usage(u, data.locale) for u in usages]}
+
+
 def delegated_link_specs(
     store: DelegatedLinkStore,
     *,
@@ -79,5 +101,16 @@ def delegated_link_specs(
             scopes=frozenset({state_scope}),
             effect="read",
             rest=RestBinding(path=f"{prefix}/{{token}}/state", method="GET"),
+        ),
+        ActionSpec(
+            id="delegated.purposes",
+            action=ListDelegatedPurposes(store),
+            track="sync",
+            summary="list delegated purposes and their reason vocabularies",
+            input=DelegatedPurposesInput,
+            scopes=frozenset({state_scope}),
+            effect="read",
+            idempotent=True,
+            rest=RestBinding(path=f"{prefix}/purposes", method="GET"),
         ),
     )

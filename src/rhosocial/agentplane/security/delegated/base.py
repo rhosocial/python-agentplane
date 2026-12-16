@@ -240,6 +240,34 @@ def resolve_reasons(usage: UsageEntry, requested: Sequence[str] | None) -> Deleg
     )
 
 
+def describe_usage(usage: UsageEntry, locale: str = "en") -> dict[str, Any]:
+    """One purpose and its vocabulary, shaped for the catalogue tool.
+
+    The catalogue is a stable read: a caller asks what a purpose accepts
+    instead of having the options inlined in a tool schema, where a growing or
+    revised vocabulary would force a schema change. Labels are resolved for
+    ``locale`` (falling back to English), so the answer stays small.
+    """
+    policy = usage.reasons
+    if policy is None:
+        return {"purpose": usage.purpose, "ttl_seconds": usage.ttl_seconds, "reasons": []}
+    reasons = []
+    for code, reason in policy.codes.items():
+        label = reason.labels.get(locale) or reason.labels.get("en") or code
+        entry: dict[str, Any] = {"code": code, "label": label, "risk": reason.risk}
+        if reason.description:
+            entry["description"] = reason.description
+        reasons.append(entry)
+    return {
+        "purpose": usage.purpose,
+        "ttl_seconds": usage.ttl_seconds,
+        "reason_version": policy.version,
+        "reason_cardinality": policy.cardinality,
+        "reason_max_selected": policy.max_selected,
+        "reasons": reasons,
+    }
+
+
 class LinkForwarder(Protocol):
     """Dispatch the redeemed link into the target action through its Surface."""
 
@@ -385,6 +413,41 @@ class DelegatedWaitInput:
                     "minimum": 0,
                     "default": DEFAULT_WAIT_SECONDS,
                     "description": "maximum seconds to wait for redemption",
+                },
+            },
+        }
+
+
+class DelegatedPurposesInput:
+    """Input of the catalogue read: one purpose or all, plus a label locale.
+
+    The catalogue answers "what may I select for this purpose" over the wire,
+    so a vocabulary can grow without editing a tool schema.
+    """
+
+    def __init__(self, purpose: str | None = None, locale: str = "en") -> None:
+        self.purpose = purpose
+        self.locale = locale
+
+    @classmethod
+    def from_protocol_data(cls, raw: Mapping[str, Any]) -> DelegatedPurposesInput:
+        purpose = raw.get("purpose")
+        locale = raw.get("locale")
+        return cls(str(purpose) if purpose else None, str(locale or "en"))
+
+    @classmethod
+    def protocol_schema(cls) -> dict[str, Any]:
+        return {
+            "type": "object",
+            "properties": {
+                "purpose": {
+                    "type": "string",
+                    "description": "the purpose to describe; omit for every purpose",
+                },
+                "locale": {
+                    "type": "string",
+                    "default": "en",
+                    "description": "label language, e.g. en or zh_CN",
                 },
             },
         }

@@ -56,6 +56,7 @@ from .security.csrf.base import CsrfConfig
 from .security.delegated.base import (
     DelegatedIssueInput,
     DelegatedLink,
+    DelegatedPurposesInput,
     DelegatedStateInput,
     DelegatedWaitInput,
     Delegation,
@@ -214,6 +215,7 @@ __all__ = [
     "CsrfConfig",
     "DelegatedIssueInput",
     "DelegatedLink",
+    "DelegatedPurposesInput",
     "DelegatedStateInput",
     "DelegatedWaitInput",
     "Delegation",
