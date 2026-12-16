@@ -10,6 +10,7 @@ transport's auth context, never from tool arguments.
 
 from __future__ import annotations
 
+import uuid
 from typing import Any
 
 from mcp.server.auth.middleware.auth_context import get_access_token
@@ -17,21 +18,53 @@ from mcp.server.mcpserver import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 from mcp.server.mcpserver.tools.base import Tool
 from mcp.server.mcpserver.utilities.func_metadata import ArgModelBase, FuncMetadata
+from mcp.shared.exceptions import NoBackChannelError
 from mcp_types import ToolAnnotations
 from pydantic import ConfigDict, Field, create_model
 
 from ...actions import ActionSpec, McpBinding
 from ...application.async_ import AsyncApplication
 from ...context import ActionContext
-from ...errors import AgentplaneError, ValidationError
+from ...errors import (
+    AgentplaneError,
+    ElicitationInvalidResponse,
+    ElicitationUnavailable,
+    ValidationError,
+)
 from ...inputs import parse_input, schema_type
 from ...security.base import Principal
+from ...security.delegated.base import ELICITATION_ACTIONS
 from ...views import render_view
 
 _TOOL_NAME = "agentplane"
 
 #: Keyword under which the SDK injects its ``Context`` into every tool call.
 MCP_CONTEXT_KWARG = "mcp_context"
+
+#: Separates this process's conversations from those of a previous run. A
+#: session is only meaningful while the process that owns it lives, so the
+#: identity is scoped by a value that is never reused after a restart.
+_PROCESS_ID = uuid.uuid4().hex
+
+
+def _conversation_id(context: Any) -> str:
+    """An opaque, process-scoped name for the conversation behind ``context``.
+
+    Neither the SDK's session object nor the server context exposes a public
+    session id on every transport, but a stateful connection is one live object
+    shared by every request on that session. Its object id is therefore stable
+    for the session's lifetime and never shared by a concurrent one, and the
+    process prefix keeps a restarted process from matching a record written
+    before it started. Empty when there is no conversation to name (stdio).
+    """
+    session = getattr(context, "session", None)
+    public_id = getattr(context, "session_id", None) or getattr(session, "session_id", None)
+    if public_id:
+        return f"{_PROCESS_ID}:{public_id}"
+    connection = getattr(session, "_connection", None)
+    if connection is None:
+        return ""
+    return f"{_PROCESS_ID}:{id(connection)}"
 
 
 class _SdkElicitation:
@@ -41,23 +74,50 @@ class _SdkElicitation:
         self._context = context
 
     @property
-    def supports_url(self) -> bool:
+    def session(self) -> str:
+        """The conversation this capability belongs to, or ``""`` when unnamed."""
         try:
-            capabilities = self._context.session.client_capabilities
+            return _conversation_id(self._context)
+        except Exception:  # noqa: BLE001 - an unnamed conversation notifies nobody
+            return ""
+
+    @property
+    def supports_url(self) -> bool:
+        """Whether the client can be asked right now, not merely whether it can.
+
+        A capability is a declaration; delivering ``elicitation/create`` mid
+        call needs a back channel as well. Treating the declaration alone as
+        permission would walk every stateless request into a ``NoBackChannel``
+        failure that could have been predicted for free.
+        """
+        try:
+            session = self._context.session
+            capabilities = session.client_capabilities
+            if not getattr(session, "can_send_request", False):
+                return False
         except Exception:  # noqa: BLE001 - an unknown client is "unsupported"
             return False
         elicitation = getattr(capabilities, "elicitation", None)
         return getattr(elicitation, "url", None) is not None
 
     async def url(self, message: str, url: str, elicitation_id: str) -> str:
-        result = await self._context.elicit_url(
-            message=message, url=url, elicitation_id=elicitation_id
-        )
-        return str(getattr(result, "action", "accept"))
+        """Ask the host to present ``url``; return one of the known actions."""
+        try:
+            result = await self._context.elicit_url(
+                message=message, url=url, elicitation_id=elicitation_id
+            )
+        except NoBackChannelError as exc:
+            raise ElicitationUnavailable(str(exc)) from exc
+        action = getattr(result, "action", None)
+        value = getattr(action, "value", action)
+        if not isinstance(value, str) or value not in ELICITATION_ACTIONS:
+            raise ElicitationInvalidResponse(
+                f"the host answered {action!r}; expected one of {ELICITATION_ACTIONS}"
+            )
+        return value
 
     async def complete(self, elicitation_id: str) -> None:
         await self._context.session.send_elicit_complete(elicitation_id)
-
 
 
 def mount(application: AsyncApplication, server: MCPServer) -> None:

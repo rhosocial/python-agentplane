@@ -56,14 +56,20 @@ STATES = (
 #: The only state in which a decision may be recorded.
 DECIDABLE = frozenset({STATE_PENDING})
 #: States that cannot move anywhere else.
-TERMINAL = frozenset(
-    {STATE_DENIED, STATE_EXPIRED, STATE_COMPLETED, STATE_FAILED, STATE_CANCELLED}
-)
+TERMINAL = frozenset({STATE_DENIED, STATE_EXPIRED, STATE_COMPLETED, STATE_FAILED, STATE_CANCELLED})
 
 #: What the person may choose.
 DECISION_APPROVE = "approve"
 DECISION_DENY = "deny"
 DECISIONS = (DECISION_APPROVE, DECISION_DENY)
+
+#: The whole answer vocabulary of a URL elicitation. Each one says only whether
+#: the person agreed to open the link -- none of them approves, denies or
+#: executes anything.
+ELICITATION_ACCEPT = "accept"
+ELICITATION_DECLINE = "decline"
+ELICITATION_CANCEL = "cancel"
+ELICITATION_ACTIONS = (ELICITATION_ACCEPT, ELICITATION_DECLINE, ELICITATION_CANCEL)
 
 #: What the requester may learn after execution.
 RESULT_NONE = "none"
@@ -408,13 +414,8 @@ def can_execute(
     max_executions: int,
 ) -> bool:
     """An approval executes inside its grant window, up to its declared count."""
-    effective = derive_state(
-        state, now=now, grant_expires_at=grant_expires_at
-    )
-    return (
-        effective == STATE_APPROVED
-        and executions < max_executions
-    )
+    effective = derive_state(state, now=now, grant_expires_at=grant_expires_at)
+    return effective == STATE_APPROVED and executions < max_executions
 
 
 def params_digest(params: Mapping[str, Any]) -> str:
@@ -506,9 +507,7 @@ class LinkStatus:
             "decision": self.decision,
             "error_code": self.error_code,
             "error_message": self.error_message,
-            "link_expires_at": (
-                self.link_expires_at.isoformat() if self.link_expires_at else None
-            ),
+            "link_expires_at": (self.link_expires_at.isoformat() if self.link_expires_at else None),
             "grant_expires_at": (
                 self.grant_expires_at.isoformat() if self.grant_expires_at else None
             ),
@@ -538,12 +537,31 @@ class Elicitation(Protocol):
     The action layer sees only this: whether the client can present a URL, a
     call that asks it to, and a call that reports the out-of-band interaction
     finished. Nothing here decides or executes anything.
+
+    ``session`` names the conversation this capability belongs to, so a later
+    tool call in the *same* conversation can be told the interaction ended. It
+    is an opaque, process-scoped string: two calls on one MCP session produce
+    the same value, two sessions never do, and a restarted process never reuses
+    an old one (its sessions are gone anyway). Recording it lets a notification
+    reach the client that was actually asked, instead of whichever client asks
+    for the outcome first.
     """
+
+    @property
+    def session(self) -> str: ...
 
     @property
     def supports_url(self) -> bool: ...
 
-    async def url(self, message: str, url: str, elicitation_id: str) -> str: ...
+    async def url(self, message: str, url: str, elicitation_id: str) -> str:
+        """Ask the host to present ``url``; return one of ``ELICITATION_ACTIONS``.
+
+        Raises ``ElicitationUnavailable`` when the request has no back channel
+        and ``ElicitationInvalidResponse`` when the host answers with anything
+        outside the vocabulary. A shell that cannot do it falls back to printing
+        the URL; it never treats a missing answer as consent.
+        """
+        ...
 
     async def complete(self, elicitation_id: str) -> None: ...
 
@@ -585,9 +603,7 @@ class DelegatedIssueInput:
         if not purpose:
             raise ValidationError("purpose is required", details={"field": "purpose"})
         fields = {
-            key: value
-            for key, value in raw.items()
-            if key not in ("purpose", "reason_codes")
+            key: value for key, value in raw.items() if key not in ("purpose", "reason_codes")
         }
         return cls(str(purpose), fields, _reason_codes(raw.get("reason_codes")))
 

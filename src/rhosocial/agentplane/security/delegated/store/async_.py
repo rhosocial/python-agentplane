@@ -110,6 +110,29 @@ class AsyncDelegatedLinkStore(Protocol):
 
     async def state(self, token: str) -> str | None: ...
 
+    async def record_elicitation(self, token: str, *, session: str) -> None:
+        """Note that a URL elicitation for ``token`` went out on ``session``.
+
+        Written only after the host answered, so it means "the host was asked",
+        not "we tried". The record is what decides whether a completion
+        notification is owed at all, and to which conversation. The first
+        session wins: a link is issued once, so a later write would be a second
+        host claiming an interaction it never had.
+        """
+        ...
+
+    async def claim_elicitation_completion(self, token: str, *, session: str) -> bool:
+        """Take the one completion notification ``token`` owes ``session``.
+
+        ``True`` exactly once: only for the conversation the elicitation was
+        delivered to, only after it was recorded, and only on the first claim.
+        A wait that reads a terminal state again, or a different session that
+        asks for the same token, gets ``False`` and sends nothing. The claim is
+        taken before the notification is attempted, so a failed send is not
+        retried -- the business state never depends on a notification.
+        """
+        ...
+
 
 def _now() -> datetime:
     return datetime.now(timezone.utc)
@@ -208,9 +231,7 @@ class AsyncInMemoryDelegatedLinkStore:
         params: Mapping[str, Any] | None = None,
     ) -> DecisionOutcome | None:
         if decision not in DECISIONS:
-            raise ValidationError(
-                "decision must be approve or deny", details={"field": "decision"}
-            )
+            raise ValidationError("decision must be approve or deny", details={"field": "decision"})
         async with self._lock:
             rec = self._records.get(token)
             if rec is None:
@@ -251,9 +272,7 @@ class AsyncInMemoryDelegatedLinkStore:
                 ),
                 grant_expires_at=grant,
             )
-            self._append(
-                rec, EVENT_DECIDED, subject=subject, detail={"decision": decision}
-            )
+            self._append(rec, EVENT_DECIDED, subject=subject, detail={"decision": decision})
             return DecisionOutcome(
                 token=token,
                 state=rec["state"],
@@ -341,16 +360,12 @@ class AsyncInMemoryDelegatedLinkStore:
             rec["error_message"] = message if not ok else None
             if ok and rec.get("result_mode") == RESULT_PAYLOAD and entry is not None:
                 rec["result_payload"] = result
-                rec["result_expires_at"] = now + timedelta(
-                    seconds=entry.result_ttl_seconds
-                )
+                rec["result_expires_at"] = now + timedelta(seconds=entry.result_ttl_seconds)
             self._append(
                 rec,
                 EVENT_COMPLETED if ok else EVENT_FAILED,
                 detail=(
-                    {"error_code": error_code, "error_message": message}
-                    if error_code
-                    else None
+                    {"error_code": error_code, "error_message": message} if error_code else None
                 ),
             )
             return await self.status(token, requester=rec.get("requester"))
@@ -460,6 +475,31 @@ class AsyncInMemoryDelegatedLinkStore:
         if rec["state"] == STATE_PENDING and rec["expires_at"] <= self._now():
             return STATE_EXPIRED
         return str(rec["state"])
+
+    async def record_elicitation(self, token: str, *, session: str) -> None:
+        """Remember which conversation was actually asked to present the link."""
+        if not session:
+            return
+        async with self._lock:
+            rec = self._records.get(token)
+            if rec is None:
+                return
+            rec.setdefault("elicitation_session", session)
+
+    async def claim_elicitation_completion(self, token: str, *, session: str) -> bool:
+        """True exactly once, for the session the elicitation was delivered to."""
+        if not session:
+            return False
+        async with self._lock:
+            rec = self._records.get(token)
+            if rec is None:
+                return False
+            if rec.get("elicitation_session") != session:
+                return False
+            if rec.get("elicitation_notified_at") is not None:
+                return False
+            rec["elicitation_notified_at"] = self._now()
+            return True
 
     def _append(
         self,

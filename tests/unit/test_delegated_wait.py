@@ -43,9 +43,7 @@ class FakeClock:
 
 
 def _store() -> AsyncInMemoryDelegatedLinkStore:
-    return AsyncInMemoryDelegatedLinkStore(
-        base_url="https://web.example", usages=(USAGE,)
-    )
+    return AsyncInMemoryDelegatedLinkStore(base_url="https://web.example", usages=(USAGE,))
 
 
 def _action(
@@ -166,9 +164,7 @@ async def test_status_reports_the_failure_reason() -> None:
     )
 
     _, _, _, status_spec = async_delegated_mcp_specs(store)
-    result = await status_spec.action.run(
-        ActionContext(input=DelegatedStateInput(link.uuid))
-    )
+    result = await status_spec.action.run(ActionContext(input=DelegatedStateInput(link.uuid)))
 
     assert result["state"] == "failed"
     assert result["error_code"] == "forbidden"
@@ -246,6 +242,7 @@ def test_wait_input_defaults_the_timeout() -> None:
 
 class _RecordingElicitation:
     supports_url = True
+    session = "conversation-1"
 
     def __init__(self) -> None:
         self.completed: list[str] = []
@@ -255,9 +252,10 @@ class _RecordingElicitation:
 
 
 async def test_a_terminal_state_completes_the_client_elicitation() -> None:
-    """The client hears that the out-of-band interaction ended."""
+    """The client that was shown the link hears that the interaction ended."""
     store = _store()
     link = await store.issue(purpose="update_card")
+    await store.record_elicitation(link.uuid, session="conversation-1")
     await store.decide(link.uuid, decision="deny")
     elicitation = _RecordingElicitation()
 

@@ -113,6 +113,21 @@ class DelegatedLinkStore(Protocol):
 
     def state(self, token: str) -> str | None: ...
 
+    def record_elicitation(self, token: str, *, session: str) -> None:
+        """Note that a URL elicitation for ``token`` went out on ``session``.
+
+        Same semantics as the async twin's method: written only after the host
+        answered, first session wins, unknown tokens are ignored. The sync
+        track serves no MCP tools, so nothing here elicits today; the contract
+        stays paired so an application that adds a sync shell does not have to
+        reshape it.
+        """
+        ...
+
+    def claim_elicitation_completion(self, token: str, *, session: str) -> bool:
+        """Take the one completion notification ``token`` owes ``session``."""
+        ...
+
 
 def _now() -> datetime:
     return datetime.now(timezone.utc)
@@ -211,9 +226,7 @@ class InMemoryDelegatedLinkStore:
         params: Mapping[str, Any] | None = None,
     ) -> DecisionOutcome | None:
         if decision not in DECISIONS:
-            raise ValidationError(
-                "decision must be approve or deny", details={"field": "decision"}
-            )
+            raise ValidationError("decision must be approve or deny", details={"field": "decision"})
         with self._lock:
             rec = self._records.get(token)
             if rec is None:
@@ -254,9 +267,7 @@ class InMemoryDelegatedLinkStore:
                 ),
                 grant_expires_at=grant,
             )
-            self._append(
-                rec, EVENT_DECIDED, subject=subject, detail={"decision": decision}
-            )
+            self._append(rec, EVENT_DECIDED, subject=subject, detail={"decision": decision})
             return DecisionOutcome(
                 token=token,
                 state=rec["state"],
@@ -344,16 +355,12 @@ class InMemoryDelegatedLinkStore:
             rec["error_message"] = message if not ok else None
             if ok and rec.get("result_mode") == RESULT_PAYLOAD and entry is not None:
                 rec["result_payload"] = result
-                rec["result_expires_at"] = now + timedelta(
-                    seconds=entry.result_ttl_seconds
-                )
+                rec["result_expires_at"] = now + timedelta(seconds=entry.result_ttl_seconds)
             self._append(
                 rec,
                 EVENT_COMPLETED if ok else EVENT_FAILED,
                 detail=(
-                    {"error_code": error_code, "error_message": message}
-                    if error_code
-                    else None
+                    {"error_code": error_code, "error_message": message} if error_code else None
                 ),
             )
             return self.status(token, requester=rec.get("requester"))
@@ -463,6 +470,31 @@ class InMemoryDelegatedLinkStore:
         if rec["state"] == STATE_PENDING and rec["expires_at"] <= self._now():
             return STATE_EXPIRED
         return str(rec["state"])
+
+    def record_elicitation(self, token: str, *, session: str) -> None:
+        """Remember which conversation was actually asked to present the link."""
+        if not session:
+            return
+        with self._lock:
+            rec = self._records.get(token)
+            if rec is None:
+                return
+            rec.setdefault("elicitation_session", session)
+
+    def claim_elicitation_completion(self, token: str, *, session: str) -> bool:
+        """True exactly once, for the session the elicitation was delivered to."""
+        if not session:
+            return False
+        with self._lock:
+            rec = self._records.get(token)
+            if rec is None:
+                return False
+            if rec.get("elicitation_session") != session:
+                return False
+            if rec.get("elicitation_notified_at") is not None:
+                return False
+            rec["elicitation_notified_at"] = self._now()
+            return True
 
     def _append(
         self,

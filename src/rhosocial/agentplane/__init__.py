@@ -38,6 +38,8 @@ from .core.storage.base import SchemaState, TablePrefix
 from .errors import (
     AgentplaneError,
     DuplicateObject,
+    ElicitationInvalidResponse,
+    ElicitationUnavailable,
     NotFound,
     PayloadTooLarge,
     PermissionDenied,
@@ -193,6 +195,8 @@ __all__ = [
     "TablePrefix",
     "AgentplaneError",
     "DuplicateObject",
+    "ElicitationInvalidResponse",
+    "ElicitationUnavailable",
     "NotFound",
     "PayloadTooLarge",
     "PermissionDenied",

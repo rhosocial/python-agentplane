@@ -124,3 +124,26 @@ class RequestTimeout(AgentplaneError):
     """Reading the request took longer than the endpoint's budget (408)."""
 
     code = "request_timeout"
+
+
+class ElicitationUnavailable(AgentplaneError):
+    """The host cannot be asked to present something right now.
+
+    Expected, not exceptional: the client may not advertise URL elicitation,
+    or the transport may have no back channel to carry the request (a stateless
+    single exchange). A shell reports this as "show the URL yourself", and it
+    must not leave a stack trace in the log.
+    """
+
+    code = "elicitation_unavailable"
+
+
+class ElicitationInvalidResponse(AgentplaneError):
+    """The host answered a URL elicitation with something other than an action.
+
+    ``accept`` / ``decline`` / ``cancel`` are the whole vocabulary; anything
+    else (including a missing field) is a peer bug, which the shell reports and
+    falls back from. It is never interpreted as consent.
+    """
+
+    code = "elicitation_invalid_response"

@@ -9,6 +9,7 @@ and semantics; the MCP tools (request / wait) are async-only.
 from __future__ import annotations
 
 import asyncio
+import logging
 from collections.abc import Awaitable, Callable
 from typing import Any
 from urllib.parse import urlsplit
@@ -16,9 +17,10 @@ from urllib.parse import urlsplit
 from ....action.async_ import AsyncAction
 from ....actions import ActionSpec, McpBinding, RestBinding
 from ....context import ActionContext
-from ....errors import NotFound
+from ....errors import ElicitationInvalidResponse, ElicitationUnavailable, NotFound
 from ..base import (
     DEFAULT_POLL_INTERVAL,
+    ELICITATION_ACTIONS,
     DelegatedIssueInput,
     DelegatedPurposesInput,
     DelegatedStateInput,
@@ -27,6 +29,8 @@ from ..base import (
     describe_usage,
 )
 from ..store.async_ import AsyncDelegatedLinkStore
+
+log = logging.getLogger(__name__)
 
 DEFAULT_PREFIX = "/auth/delegated-links"
 
@@ -50,9 +54,7 @@ class AsyncIssueDelegatedLink(AsyncAction):
         return {
             "uuid": link.uuid,
             "url": link.url,
-            "display_origin": (
-                f"{parts.scheme}://{parts.netloc}" if parts.netloc else ""
-            ),
+            "display_origin": (f"{parts.scheme}://{parts.netloc}" if parts.netloc else ""),
             "purpose_label": (usage.label or usage.purpose) if usage else data.purpose,
             "expires_at": link.expires_at.isoformat(),
         }
@@ -101,13 +103,13 @@ class AsyncWaitForDelegatedLink(AsyncAction):
                 return {"status": "invalid", "data": None}
             state = view.state
             if state in ("approved", "executed", "completed"):
-                await _complete_elicitation(ctx, data.token)
+                await _complete_elicitation(ctx, self._store, data.token)
                 return {"status": "completed", "data": {"uuid": data.token}}
             if state == "denied":
-                await _complete_elicitation(ctx, data.token)
+                await _complete_elicitation(ctx, self._store, data.token)
                 return {"status": "declined", "data": None}
             if state in ("failed", "cancelled"):
-                await _complete_elicitation(ctx, data.token)
+                await _complete_elicitation(ctx, self._store, data.token)
                 outcome: dict[str, Any] = {"status": state, "data": None}
                 if view.error_code:
                     # A failure without its reason makes the caller open the
@@ -117,7 +119,7 @@ class AsyncWaitForDelegatedLink(AsyncAction):
                     outcome["error_message"] = view.error_message
                 return outcome
             if state == "expired":
-                await _complete_elicitation(ctx, data.token)
+                await _complete_elicitation(ctx, self._store, data.token)
                 return {"status": "expired", "data": None}
             remaining = deadline - _now(self._clock)
             if remaining <= 0:
@@ -125,15 +127,97 @@ class AsyncWaitForDelegatedLink(AsyncAction):
             await _sleep(self._sleep, min(self._poll_interval, remaining))
 
 
-async def _complete_elicitation(ctx: ActionContext, token: str) -> None:
-    """Tell a URL-elicitation client that the out-of-band interaction ended."""
+async def request_elicitation(
+    store: AsyncDelegatedLinkStore,
+    ctx: ActionContext,
+    *,
+    message: str,
+    url: str,
+    elicitation_id: str,
+) -> str | None:
+    """Ask the host to present ``url``; record that it was actually asked.
+
+    The answer is the host's action (``accept`` / ``decline`` / ``cancel``) or
+    ``None`` when the link has to be shown in the tool result instead. None of
+    the actions approves anything: the decision still comes from the
+    confirmation page and ``delegated_wait``.
+
+    The delivery is recorded only *after* the host answered, and only for the
+    conversation it answered on. That record is what entitles that same
+    conversation to a completion notification later; a request that never left
+    the process entitles nobody.
+
+    Falling back is the normal path, so it is quiet: no capability and no back
+    channel are expected shapes, not errors. A malformed answer or an
+    unexpected failure is worth a warning -- without a stack for the malformed
+    answer, because it says something about the peer rather than about this
+    process -- and still falls back. A link is never lost because showing it
+    failed.
+    """
+    elicitation = ctx.transport.get("elicitation")
+    if elicitation is None:
+        log.debug("this shell has no URL elicitation capability")
+        return None
+    try:
+        supported = bool(getattr(elicitation, "supports_url", False))
+    except Exception as exc:  # noqa: BLE001 - an unreadable capability is "no"
+        log.warning("URL elicitation capability could not be read: %s", exc)
+        return None
+    if not supported:
+        log.debug("this MCP client cannot present a URL right now")
+        return None
+    try:
+        answer: Any = await elicitation.url(message=message, url=url, elicitation_id=elicitation_id)
+    except ElicitationUnavailable as exc:
+        log.debug("URL elicitation is unavailable: %s", exc)
+        return None
+    except ElicitationInvalidResponse as exc:
+        log.warning("the host answered a URL elicitation with no usable action: %s", exc)
+        return None
+    except Exception as exc:  # noqa: BLE001 - fall back to showing the URL
+        log.warning("URL elicitation failed: %s", exc, exc_info=True)
+        return None
+    action = getattr(answer, "value", answer)
+    if not isinstance(action, str) or action not in ELICITATION_ACTIONS:
+        log.warning("the host answered a URL elicitation with %r", answer)
+        return None
+    session = getattr(elicitation, "session", "")
+    if isinstance(session, str) and session:
+        try:
+            await store.record_elicitation(elicitation_id, session=session)
+        except Exception as exc:  # noqa: BLE001 - the answer still happened
+            log.warning("could not record the URL elicitation: %s", exc, exc_info=True)
+    return action
+
+
+async def _complete_elicitation(
+    ctx: ActionContext,
+    store: AsyncDelegatedLinkStore,
+    token: str,
+) -> None:
+    """Tell the conversation the link was shown to that the outcome is in.
+
+    Only that conversation, and only once: the claim is atomic and consumes the
+    notification. A client that was never asked, a different session asking for
+    the same token, and a second read of a terminal state all send nothing.
+    """
     elicitation = ctx.transport.get("elicitation")
     if elicitation is None:
         return
+    session = getattr(elicitation, "session", "")
+    if not isinstance(session, str) or not session:
+        return
+    try:
+        claimed = await store.claim_elicitation_completion(token, session=session)
+    except Exception as exc:  # noqa: BLE001 - a notification changes no state
+        log.debug("could not claim the elicitation completion: %s", exc)
+        return
+    if not claimed:
+        return
     try:
         await elicitation.complete(token)
-    except Exception:  # noqa: BLE001 - a notification failure changes no state
-        return
+    except Exception as exc:  # noqa: BLE001 - a notification failure changes no state
+        log.debug("could not send the elicitation completion: %s", exc)
 
 
 def _now(clock: Callable[[], float] | None) -> float:
