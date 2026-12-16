@@ -230,6 +230,8 @@ class UsageEntry:
     """
 
     purpose: str
+    #: A short human label for the purpose, shown before the link is opened.
+    label: str = ""
     ttl_seconds: int = DEFAULT_TTL_SECONDS
     target: str = ""
     param_mapping: Mapping[str, str] = field(default_factory=dict)
@@ -493,6 +495,22 @@ class DelegationEvent:
     actor: str | None = None
     subject: str | None = None
     detail: Mapping[str, Any] | None = None
+
+
+class Elicitation(Protocol):
+    """A client's ability to open a URL on the person's behalf (MCP URL mode).
+
+    The action layer sees only this: whether the client can present a URL, a
+    call that asks it to, and a call that reports the out-of-band interaction
+    finished. Nothing here decides or executes anything.
+    """
+
+    @property
+    def supports_url(self) -> bool: ...
+
+    async def url(self, message: str, url: str, elicitation_id: str) -> str: ...
+
+    async def complete(self, elicitation_id: str) -> None: ...
 
 
 class LinkForwarder(Protocol):

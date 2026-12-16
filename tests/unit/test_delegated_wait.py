@@ -42,7 +42,9 @@ class FakeClock:
 
 
 def _store() -> AsyncInMemoryDelegatedLinkStore:
-    return AsyncInMemoryDelegatedLinkStore(usages=(USAGE,))
+    return AsyncInMemoryDelegatedLinkStore(
+        base_url="https://web.example", usages=(USAGE,)
+    )
 
 
 def _action(
@@ -149,7 +151,14 @@ async def test_request_action_returns_only_public_link_facts() -> None:
         ActionContext(input=DelegatedIssueInput.from_protocol_data(raw))
     )
 
-    assert set(result) == {"uuid", "url", "expires_at"}
+    assert set(result) == {
+        "uuid",
+        "url",
+        "display_origin",
+        "purpose_label",
+        "expires_at",
+    }
+    assert result["display_origin"] == "https://web.example"
     assert "4111" not in str(result)
 
 
@@ -187,3 +196,31 @@ def test_wait_input_rejects_a_non_numeric_timeout() -> None:
 def test_wait_input_defaults_the_timeout() -> None:
     parsed = DelegatedWaitInput.from_protocol_data({"token": "x"})
     assert parsed.timeout == 300
+
+
+class _RecordingElicitation:
+    supports_url = True
+
+    def __init__(self) -> None:
+        self.completed: list[str] = []
+
+    async def complete(self, elicitation_id: str) -> None:
+        self.completed.append(elicitation_id)
+
+
+async def test_a_terminal_state_completes_the_client_elicitation() -> None:
+    """The client hears that the out-of-band interaction ended."""
+    store = _store()
+    link = await store.issue(purpose="update_card")
+    await store.decide(link.uuid, decision="deny")
+    elicitation = _RecordingElicitation()
+
+    result = await AsyncWaitForDelegatedLink(store).run(
+        ActionContext(
+            input=DelegatedWaitInput(link.uuid, 5),
+            transport={"elicitation": elicitation},
+        )
+    )
+
+    assert result == {"status": "declined", "data": None}
+    assert elicitation.completed == [link.uuid]

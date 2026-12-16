@@ -30,6 +30,35 @@ from ...views import render_view
 
 _TOOL_NAME = "agentplane"
 
+#: Keyword under which the SDK injects its ``Context`` into every tool call.
+MCP_CONTEXT_KWARG = "mcp_context"
+
+
+class _SdkElicitation:
+    """Expose the SDK's URL elicitation as the action layer's capability."""
+
+    def __init__(self, context: Any) -> None:
+        self._context = context
+
+    @property
+    def supports_url(self) -> bool:
+        try:
+            capabilities = self._context.session.client_capabilities
+        except Exception:  # noqa: BLE001 - an unknown client is "unsupported"
+            return False
+        elicitation = getattr(capabilities, "elicitation", None)
+        return getattr(elicitation, "url", None) is not None
+
+    async def url(self, message: str, url: str, elicitation_id: str) -> str:
+        result = await self._context.elicit_url(
+            message=message, url=url, elicitation_id=elicitation_id
+        )
+        return str(getattr(result, "action", "accept"))
+
+    async def complete(self, elicitation_id: str) -> None:
+        await self._context.session.send_elicit_complete(elicitation_id)
+
+
 
 def mount(application: AsyncApplication, server: MCPServer) -> None:
     """Register every MCP-bound ActionSpec as a tool and/or a resource."""
@@ -138,7 +167,7 @@ def _build_tool(application: AsyncApplication, spec: ActionSpec) -> Tool:
         parameters=schema,
         fn_metadata=FuncMetadata(arg_model=args_model),
         is_async=True,
-        context_kwarg=None,
+        context_kwarg=MCP_CONTEXT_KWARG,
         annotations=annotations,
         meta={"agentplane_action": spec.id},
     )
@@ -227,7 +256,7 @@ def _annotations(spec: ActionSpec, mcp: McpBinding) -> ToolAnnotations | None:
 
 
 def _tool_fn(application: AsyncApplication, spec: ActionSpec, mcp: McpBinding) -> Any:
-    async def tool_fn(**kwargs: Any) -> Any:
+    async def tool_fn(*, mcp_context: Any = None, **kwargs: Any) -> Any:
         token = get_access_token()
         identity = _principal_from_token(token)
         credential = token.token if token is not None else None
@@ -240,6 +269,8 @@ def _tool_fn(application: AsyncApplication, spec: ActionSpec, mcp: McpBinding) -
         ctx.transport["name"] = "mcp"
         ctx.transport["mcp"] = {"tool": mcp.tool}
         ctx.transport["client_key"] = identity.subject if identity is not None else "mcp"
+        if mcp_context is not None:
+            ctx.transport["elicitation"] = _SdkElicitation(mcp_context)
         try:
             result = await application.dispatch(spec.id, ctx)
         except AgentplaneError as exc:

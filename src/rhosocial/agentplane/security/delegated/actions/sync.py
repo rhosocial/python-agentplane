@@ -11,6 +11,7 @@ random uuid, but issuing one is an authenticated act.
 from __future__ import annotations
 
 from typing import Any
+from urllib.parse import urlsplit
 
 from ....action.sync import Action
 from ....actions import ActionSpec, RestBinding
@@ -20,6 +21,7 @@ from ..base import (
     DelegatedIssueInput,
     DelegatedPurposesInput,
     DelegatedStateInput,
+    actor_requester,
     describe_usage,
 )
 from ..store.sync import DelegatedLinkStore
@@ -36,11 +38,20 @@ class IssueDelegatedLink(Action):
     def run(self, ctx: ActionContext) -> dict[str, Any]:
         data: DelegatedIssueInput = ctx.input
         link = self._store.issue(
-            purpose=data.purpose, reason_codes=data.reason_codes, **data.fields
+            purpose=data.purpose,
+            requester=actor_requester(ctx),
+            reason_codes=data.reason_codes,
+            **data.fields,
         )
+        usage = self._store.get_usage(data.purpose)
+        parts = urlsplit(link.url)
         return {
             "uuid": link.uuid,
             "url": link.url,
+            "display_origin": (
+                f"{parts.scheme}://{parts.netloc}" if parts.netloc else ""
+            ),
+            "purpose_label": (usage.label or usage.purpose) if usage else data.purpose,
             "expires_at": link.expires_at.isoformat(),
         }
 

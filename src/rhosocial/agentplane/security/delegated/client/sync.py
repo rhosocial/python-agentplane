@@ -64,7 +64,9 @@ class DelegatedLinkRestService:
             state = self.transport.link_state(token)
             if state in ("approved", "executed", "completed"):
                 return DelegationResult(status="completed", data=token)
-            if state in ("denied", "failed", "cancelled"):
+            if state == "denied":
+                return DelegationResult(status="declined")
+            if state in ("failed", "cancelled"):
                 return DelegationResult(status=state)
             if state == "expired":
                 return DelegationResult(status="expired")

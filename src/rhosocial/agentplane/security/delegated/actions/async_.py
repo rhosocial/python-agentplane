@@ -11,6 +11,7 @@ from __future__ import annotations
 import asyncio
 from collections.abc import Awaitable, Callable
 from typing import Any
+from urllib.parse import urlsplit
 
 from ....action.async_ import AsyncAction
 from ....actions import ActionSpec, McpBinding, RestBinding
@@ -22,6 +23,7 @@ from ..base import (
     DelegatedPurposesInput,
     DelegatedStateInput,
     DelegatedWaitInput,
+    actor_requester,
     describe_usage,
 )
 from ..store.async_ import AsyncDelegatedLinkStore
@@ -38,11 +40,20 @@ class AsyncIssueDelegatedLink(AsyncAction):
     async def run(self, ctx: ActionContext) -> dict[str, Any]:
         data: DelegatedIssueInput = ctx.input
         link = await self._store.issue(
-            purpose=data.purpose, reason_codes=data.reason_codes, **data.fields
+            purpose=data.purpose,
+            requester=actor_requester(ctx),
+            reason_codes=data.reason_codes,
+            **data.fields,
         )
+        usage = await self._store.get_usage(data.purpose)
+        parts = urlsplit(link.url)
         return {
             "uuid": link.uuid,
             "url": link.url,
+            "display_origin": (
+                f"{parts.scheme}://{parts.netloc}" if parts.netloc else ""
+            ),
+            "purpose_label": (usage.label or usage.purpose) if usage else data.purpose,
             "expires_at": link.expires_at.isoformat(),
         }
 
@@ -89,15 +100,32 @@ class AsyncWaitForDelegatedLink(AsyncAction):
             if state is None:
                 return {"status": "invalid", "data": None}
             if state in ("approved", "executed", "completed"):
+                await _complete_elicitation(ctx, data.token)
                 return {"status": "completed", "data": {"uuid": data.token}}
-            if state in ("denied", "failed", "cancelled"):
+            if state == "denied":
+                await _complete_elicitation(ctx, data.token)
+                return {"status": "declined", "data": None}
+            if state in ("failed", "cancelled"):
+                await _complete_elicitation(ctx, data.token)
                 return {"status": state, "data": None}
             if state == "expired":
+                await _complete_elicitation(ctx, data.token)
                 return {"status": "expired", "data": None}
             remaining = deadline - _now(self._clock)
             if remaining <= 0:
                 return {"status": "timeout", "data": None}
             await _sleep(self._sleep, min(self._poll_interval, remaining))
+
+
+async def _complete_elicitation(ctx: ActionContext, token: str) -> None:
+    """Tell a URL-elicitation client that the out-of-band interaction ended."""
+    elicitation = ctx.transport.get("elicitation")
+    if elicitation is None:
+        return
+    try:
+        await elicitation.complete(token)
+    except Exception:  # noqa: BLE001 - a notification failure changes no state
+        return
 
 
 def _now(clock: Callable[[], float] | None) -> float:
