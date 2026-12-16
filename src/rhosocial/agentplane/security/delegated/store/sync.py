@@ -10,11 +10,11 @@ from __future__ import annotations
 
 import threading
 import uuid
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Mapping, Sequence
 from datetime import datetime, timedelta, timezone
 from typing import Any, Protocol, runtime_checkable
 
-from ..base import DelegatedLink, Delegation, UsageEntry
+from ..base import DelegatedLink, Delegation, UsageEntry, resolve_reasons
 
 
 @runtime_checkable
@@ -31,6 +31,7 @@ class DelegatedLinkStore(Protocol):
         purpose: str,
         ttl_seconds: int | None = None,
         subject: str | None = None,
+        reason_codes: Sequence[str] | None = None,
         **fields: Any,
     ) -> DelegatedLink: ...
 
@@ -74,11 +75,13 @@ class InMemoryDelegatedLinkStore:
         purpose: str,
         ttl_seconds: int | None = None,
         subject: str | None = None,
+        reason_codes: Sequence[str] | None = None,
         **fields: Any,
     ) -> DelegatedLink:
         entry = self._usages.get(purpose)
         if entry is None:
             raise ValueError(f"unregistered purpose: {purpose}")
+        reasons = resolve_reasons(entry, reason_codes)
         ttl = ttl_seconds if ttl_seconds is not None else entry.ttl_seconds
         token = uuid.uuid4().hex
         expires = _now() + timedelta(seconds=ttl)
@@ -89,6 +92,7 @@ class InMemoryDelegatedLinkStore:
                 "expires_at": expires,
                 "state": "pending",
                 "fields": dict(fields),
+                "reasons": reasons,
             }
         return DelegatedLink(
             uuid=token,
@@ -135,4 +139,5 @@ def _build(token: str, rec: Mapping[str, Any], entry: UsageEntry) -> Delegation:
         subject=rec.get("subject"),
         usage=entry,
         expires_at=rec.get("expires_at"),
+        reasons=rec.get("reasons"),
     )

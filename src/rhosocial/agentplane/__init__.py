@@ -59,7 +59,10 @@ from .security.delegated.base import (
     DelegatedStateInput,
     DelegatedWaitInput,
     Delegation,
+    DelegationReasons,
     DelegationResult,
+    ReasonCode,
+    ReasonPolicy,
     UsageEntry,
 )
 from .shell.web.base import Page
@@ -214,7 +217,10 @@ __all__ = [
     "DelegatedStateInput",
     "DelegatedWaitInput",
     "Delegation",
+    "DelegationReasons",
     "DelegationResult",
+    "ReasonCode",
+    "ReasonPolicy",
     "UsageEntry",
     "Page",
     "Principal",

@@ -29,7 +29,9 @@ class IssueDelegatedLink(Action):
 
     def run(self, ctx: ActionContext) -> dict[str, Any]:
         data: DelegatedIssueInput = ctx.input
-        link = self._store.issue(purpose=data.purpose, **data.fields)
+        link = self._store.issue(
+            purpose=data.purpose, reason_codes=data.reason_codes, **data.fields
+        )
         return {
             "uuid": link.uuid,
             "url": link.url,

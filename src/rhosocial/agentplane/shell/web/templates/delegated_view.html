@@ -9,6 +9,14 @@
   <main>
     <h1>Confirm: {{ purpose }}</h1>
     <p>This one-time link expires at {{ expires_at }}.</p>
+    {% if reason_labels %}
+    <h2>Why this was requested</h2>
+    <ul>
+      {% for code, label in reason_labels %}
+      <li><code>{{ code }}</code> ? {{ label }}</li>
+      {% endfor %}
+    </ul>
+    {% endif %}
     <dl>
       {% for name, value in fields.items() %}
       <dt>{{ name }}</dt><dd>{{ value }}</dd>

@@ -59,6 +59,7 @@ class AsyncDelegatedPages:
             return self._invalid(locale)
         csrf_token = csrf_cookie or self.csrf.issue()
         headers = {} if csrf_cookie else {"Set-Cookie": cookie_header(self.csrf, csrf_token)}
+        reasons = delegation.reasons
         return render_page(
             environment,
             "delegated_view.html",
@@ -66,6 +67,7 @@ class AsyncDelegatedPages:
             purpose=delegation.purpose,
             expires_at=_expiry(delegation),
             fields=dict(delegation.fields),
+            reason_labels=reasons.label(locale) if reasons is not None else (),
             form_path=f"{self.url_prefix}/{token}",
             csrf_field=self.csrf.form_field,
             csrf_token=csrf_token,
