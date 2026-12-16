@@ -18,6 +18,7 @@ from ....errors import AgentplaneError, ReauthenticationRequired
 from ....security.csrf.base import CsrfConfig, check, cookie_header
 from ....security.delegated.base import (
     DECISION_APPROVE,
+    ERROR_MESSAGE_LIMIT,
     STATE_APPROVED,
     STATE_DENIED,
     AsyncLinkForwarder,
@@ -217,7 +218,14 @@ class AsyncDelegatedPages:
         try:
             result = await self.forwarder.forward(usage.target, context, params)
         except AgentplaneError as exc:
-            await self.store.finish(token, ok=False, error_code=str(exc.code))
+            # The server owns the explanation: the same code and message the
+            # confirmation page shows are what a polling caller sees later.
+            await self.store.finish(
+                token,
+                ok=False,
+                error_code=str(exc.code),
+                error_message=str(exc)[:ERROR_MESSAGE_LIMIT],
+            )
             return self._error(environment, exc, locale)
         await self.store.finish(token, ok=True, result=result)
         return render_page(

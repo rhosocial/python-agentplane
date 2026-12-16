@@ -18,6 +18,7 @@ from ....errors import AgentplaneError, ReauthenticationRequired
 from ....security.csrf.base import CsrfConfig, check, cookie_header
 from ....security.delegated.base import (
     DECISION_APPROVE,
+    ERROR_MESSAGE_LIMIT,
     STATE_APPROVED,
     STATE_DENIED,
     Delegation,
@@ -175,7 +176,14 @@ class DelegatedPages:
         try:
             result = self.forwarder.forward(usage.target, context, params)
         except AgentplaneError as exc:
-            self.store.finish(token, ok=False, error_code=str(exc.code))
+            # The server owns the explanation; the page and a later poll see
+            # the same code and message.
+            self.store.finish(
+                token,
+                ok=False,
+                error_code=str(exc.code),
+                error_message=str(exc)[:ERROR_MESSAGE_LIMIT],
+            )
             return self._error(exc)
         self.store.finish(token, ok=True, result=result)
         return render_page(

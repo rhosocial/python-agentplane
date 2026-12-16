@@ -113,6 +113,8 @@ class AsyncWaitForDelegatedLink(AsyncAction):
                     # A failure without its reason makes the caller open the
                     # page just to learn what to fix.
                     outcome["error_code"] = view.error_code
+                if view.error_message:
+                    outcome["error_message"] = view.error_message
                 return outcome
             if state == "expired":
                 await _complete_elicitation(ctx, data.token)

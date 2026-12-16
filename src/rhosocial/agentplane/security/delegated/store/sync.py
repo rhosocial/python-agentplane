@@ -21,6 +21,7 @@ from ....errors import StateConflict, ValidationError
 from ..base import (
     DECISION_APPROVE,
     DECISIONS,
+    ERROR_MESSAGE_LIMIT,
     EVENT_CANCELLED,
     EVENT_COMPLETED,
     EVENT_CREATED,
@@ -97,6 +98,7 @@ class DelegatedLinkStore(Protocol):
         ok: bool,
         result: Any = None,
         error_code: str | None = None,
+        error_message: str | None = None,
     ) -> LinkStatus | None: ...
 
     def status(self, token: str, *, requester: str | None = None) -> LinkStatus | None: ...
@@ -322,6 +324,7 @@ class InMemoryDelegatedLinkStore:
         ok: bool,
         result: Any = None,
         error_code: str | None = None,
+        error_message: str | None = None,
     ) -> LinkStatus | None:
         with self._lock:
             rec = self._records.get(token)
@@ -334,9 +337,11 @@ class InMemoryDelegatedLinkStore:
                 )
             entry = self._usages.get(rec["purpose"])
             now = self._now()
+            message = error_message[:ERROR_MESSAGE_LIMIT] if error_message else None
             rec["state"] = STATE_COMPLETED if ok else STATE_FAILED
             rec["finished_at"] = now
             rec["error_code"] = error_code if not ok else None
+            rec["error_message"] = message if not ok else None
             if ok and rec.get("result_mode") == RESULT_PAYLOAD and entry is not None:
                 rec["result_payload"] = result
                 rec["result_expires_at"] = now + timedelta(
@@ -345,7 +350,11 @@ class InMemoryDelegatedLinkStore:
             self._append(
                 rec,
                 EVENT_COMPLETED if ok else EVENT_FAILED,
-                detail={"error_code": error_code} if error_code else None,
+                detail=(
+                    {"error_code": error_code, "error_message": message}
+                    if error_code
+                    else None
+                ),
             )
             return self.status(token, requester=rec.get("requester"))
 
@@ -380,6 +389,7 @@ class InMemoryDelegatedLinkStore:
             requester=rec.get("requester"),
             decision=rec.get("decision"),
             error_code=rec.get("error_code"),
+            error_message=rec.get("error_message"),
             link_expires_at=rec.get("expires_at"),
             grant_expires_at=rec.get("grant_expires_at"),
             executions=rec.get("executions", 0),

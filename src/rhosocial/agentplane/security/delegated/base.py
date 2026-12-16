@@ -29,6 +29,10 @@ DEFAULT_TTL_SECONDS = 300
 DEFAULT_WAIT_SECONDS = 300
 DEFAULT_POLL_INTERVAL = 1.0
 
+#: A failure explanation is bounded: an upstream message must not turn a status
+#: row into an unbounded document. Longer text is cut, never rejected.
+ERROR_MESSAGE_LIMIT = 512
+
 #: Link lifecycle. ``pending`` is the only decidable state; ``denied`` and
 #: ``expired`` are terminal, as are the outcomes of an execution.
 STATE_PENDING = "pending"
@@ -479,6 +483,10 @@ class LinkStatus:
     #: `validation_error`, ...). A failed link without this would make the
     #: caller go back to the page to learn what to fix.
     error_code: str | None = None
+    #: The server-authored explanation for ``error_code``. It is a snapshot of
+    #: the failure, not something the client composes; it never carries a
+    #: secret, a token or an exception trace.
+    error_message: str | None = None
     link_expires_at: datetime | None = None
     grant_expires_at: datetime | None = None
     executions: int = 0
@@ -497,6 +505,7 @@ class LinkStatus:
             "purpose": self.purpose,
             "decision": self.decision,
             "error_code": self.error_code,
+            "error_message": self.error_message,
             "link_expires_at": (
                 self.link_expires_at.isoformat() if self.link_expires_at else None
             ),

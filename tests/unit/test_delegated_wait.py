@@ -136,11 +136,21 @@ async def test_a_failed_execution_reports_its_reason() -> None:
     link = await store.issue(purpose="update_card")
     await store.decide(link.uuid, decision="approve")
     await store.execute(link.uuid)
-    await store.finish(link.uuid, ok=False, error_code="forbidden")
+    await store.finish(
+        link.uuid,
+        ok=False,
+        error_code="forbidden",
+        error_message="GitHub rejected the new token",
+    )
 
     result = await _wait(_action(store, FakeClock()), link.uuid, timeout=5)
 
-    assert result == {"status": "failed", "data": None, "error_code": "forbidden"}
+    assert result == {
+        "status": "failed",
+        "data": None,
+        "error_code": "forbidden",
+        "error_message": "GitHub rejected the new token",
+    }
 
 
 async def test_status_reports_the_failure_reason() -> None:
@@ -148,7 +158,12 @@ async def test_status_reports_the_failure_reason() -> None:
     link = await store.issue(purpose="update_card")
     await store.decide(link.uuid, decision="approve")
     await store.execute(link.uuid)
-    await store.finish(link.uuid, ok=False, error_code="forbidden")
+    await store.finish(
+        link.uuid,
+        ok=False,
+        error_code="forbidden",
+        error_message="GitHub rejected the new token",
+    )
 
     _, _, _, status_spec = async_delegated_mcp_specs(store)
     result = await status_spec.action.run(
@@ -157,6 +172,7 @@ async def test_status_reports_the_failure_reason() -> None:
 
     assert result["state"] == "failed"
     assert result["error_code"] == "forbidden"
+    assert result["error_message"] == "GitHub rejected the new token"
 
 
 async def test_wait_never_returns_private_link_fields() -> None:
