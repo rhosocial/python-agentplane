@@ -60,6 +60,20 @@ class PermissionDenied(AgentplaneError):
     code = "forbidden"
 
 
+class ReauthenticationRequired(PermissionDenied):
+    """The operation needs a fresh authentication before it can proceed.
+
+    The shell maps this to a redirect instead of a 403 page: the person is sent
+    to ``details["redirect_url"]`` and comes back to where they were. A page
+    handler that does not redirect still renders it as a permission error.
+    """
+
+    code = "reauthentication_required"
+
+    def __init__(self, message: str, *, redirect_url: str = "") -> None:
+        super().__init__(message, details={"redirect_url": redirect_url})
+
+
 class ValidationError(AgentplaneError):
     """The caller's input or declaration is malformed (REST 422)."""
 

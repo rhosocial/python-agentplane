@@ -14,10 +14,11 @@ import logging
 from typing import TYPE_CHECKING, Any
 
 from fastapi import FastAPI, Request, Response
+from fastapi.responses import RedirectResponse
 
 from ...application.async_ import AsyncApplication
 from ...context import ActionContext
-from ...errors import AgentplaneError
+from ...errors import AgentplaneError, ReauthenticationRequired
 from ...security.csrf.base import CsrfConfig, check, cookie_header
 from ...views import render_view
 from ..rest.errors import status_for
@@ -63,6 +64,20 @@ def mount(
         )
 
 
+def _reauthentication(exc: Any, request: Any) -> Response | None:
+    """Where to send the browser when a page needs a fresh authentication."""
+    from urllib.parse import quote
+
+    target = str((getattr(exc, "details", None) or {}).get("redirect_url") or "")
+    if not target:
+        return None
+    separator = "&" if "?" in target else "?"
+    return RedirectResponse(
+        f"{target}{separator}next={quote(str(request.url), safe='')}",
+        status_code=303,
+    )
+
+
 def mount_delegated_pages(
     app: FastAPI,
     pages: AsyncDelegatedPages,
@@ -79,12 +94,28 @@ def mount_delegated_pages(
     async def decide(token: str, request: Request) -> Response:
         cookie = request.cookies.get(pages.csrf.cookie_name)
         form = await _form(request)
-        return _to_response(await pages.decide(token, form=form, csrf_cookie=cookie))
+        try:
+            return _to_response(
+                await pages.decide(token, form=form, csrf_cookie=cookie)
+            )
+        except ReauthenticationRequired as exc:
+            redirect = _reauthentication(exc, request)
+            if redirect is not None:
+                return redirect
+            raise
 
     async def execute(token: str, request: Request) -> Response:
         cookie = request.cookies.get(pages.csrf.cookie_name)
         form = await _form(request)
-        return _to_response(await pages.execute(token, form=form, csrf_cookie=cookie))
+        try:
+            return _to_response(
+                await pages.execute(token, form=form, csrf_cookie=cookie)
+            )
+        except ReauthenticationRequired as exc:
+            redirect = _reauthentication(exc, request)
+            if redirect is not None:
+                return redirect
+            raise
 
     async def result(token: str, request: Request) -> Response:
         return _to_response(await pages.result(token))

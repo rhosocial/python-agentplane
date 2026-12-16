@@ -14,7 +14,7 @@ from collections.abc import Callable, Mapping
 from typing import Any
 
 from ....context import ActionContext
-from ....errors import AgentplaneError
+from ....errors import AgentplaneError, ReauthenticationRequired
 from ....security.csrf.base import CsrfConfig, check, cookie_header
 from ....security.delegated.base import (
     DECISION_APPROVE,
@@ -201,6 +201,8 @@ class DelegatedPages:
         if self.step_up is not None:
             try:
                 self.step_up(self._context(ctx))
+            except ReauthenticationRequired:
+                raise
             except AgentplaneError as exc:
                 return self._error(exc)
         return None

@@ -15,12 +15,12 @@ import inspect
 import logging
 from typing import Any
 
-from flask import Flask, Response, request
+from flask import Flask, Response, redirect, request
 from flask.typing import ResponseReturnValue
 
 from ...application.sync import Application
 from ...context import ActionContext
-from ...errors import AgentplaneError
+from ...errors import AgentplaneError, ReauthenticationRequired
 from ...security.csrf.base import CsrfConfig, check, cookie_header
 from ...views import render_view
 from ..rest.errors import status_for
@@ -57,6 +57,23 @@ def mount(
         )
 
 
+def _reauthentication(exc: Any) -> Any:
+    """Where to send the browser when a page needs a fresh authentication."""
+    from urllib.parse import quote
+
+    target = str((getattr(exc, "details", None) or {}).get("redirect_url") or "")
+    if not target:
+        return None
+    separator = "&" if "?" in target else "?"
+    return redirect(
+        f"{target}{separator}next={quote(str(request.url), safe='')}", code=303
+    )
+
+
+def _raise(exc: Exception) -> Any:
+    raise exc
+
+
 def mount_delegated_pages(
     app: Flask,
     pages: DelegatedPages,
@@ -72,15 +89,21 @@ def mount_delegated_pages(
 
     def decide(token: str) -> ResponseReturnValue:
         cookie = request.cookies.get(pages.csrf.cookie_name)
-        return _to_response(
-            pages.decide(token, form=request.form.to_dict(), csrf_cookie=cookie)
-        )
+        try:
+            return _to_response(
+                pages.decide(token, form=request.form.to_dict(), csrf_cookie=cookie)
+            )
+        except ReauthenticationRequired as exc:
+            return _reauthentication(exc) or _raise(exc)
 
     def execute(token: str) -> ResponseReturnValue:
         cookie = request.cookies.get(pages.csrf.cookie_name)
-        return _to_response(
-            pages.execute(token, form=request.form.to_dict(), csrf_cookie=cookie)
-        )
+        try:
+            return _to_response(
+                pages.execute(token, form=request.form.to_dict(), csrf_cookie=cookie)
+            )
+        except ReauthenticationRequired as exc:
+            return _reauthentication(exc) or _raise(exc)
 
     def result(token: str) -> ResponseReturnValue:
         return _to_response(pages.result(token))

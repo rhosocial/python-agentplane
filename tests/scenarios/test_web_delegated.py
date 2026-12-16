@@ -375,3 +375,47 @@ def _async_application() -> Any:
         actions=(),
         surfaces={},
     )
+
+
+def test_flask_step_up_redirects_instead_of_showing_a_403() -> None:
+    from urllib.parse import quote
+
+    from rhosocial.agentplane import ReauthenticationRequired
+
+    def step_up(ctx: ActionContext) -> None:
+        raise ReauthenticationRequired(
+            "fresh sign-in required",
+            redirect_url="https://app.example/auth/step-up",
+        )
+
+    client = _sync_app(step_up=step_up).test_client()
+    token = _issue(client)
+    csrf = _csrf(_body(client.get(f"/auth/delegated/{token}")))
+
+    response = client.post(f"/auth/delegated/{token}", data={"csrf_token": csrf})
+
+    assert response.status_code == 303
+    location = response.headers["location"]
+    assert location.startswith("https://app.example/auth/step-up?next=")
+    assert quote(f"/auth/delegated/{token}", safe="") in location
+
+
+def test_fastapi_step_up_redirects_instead_of_showing_a_403() -> None:
+    from rhosocial.agentplane import ReauthenticationRequired
+
+    async def step_up(ctx: ActionContext) -> None:
+        raise ReauthenticationRequired(
+            "fresh sign-in required",
+            redirect_url="https://app.example/auth/step-up",
+        )
+
+    client = TestClient(_async_app(step_up=step_up), follow_redirects=False)
+    token = _issue(client)
+    csrf = _csrf(client.get(f"/auth/delegated/{token}").text)
+
+    response = client.post(f"/auth/delegated/{token}", data={"csrf_token": csrf})
+
+    assert response.status_code == 303
+    assert response.headers["location"].startswith(
+        "https://app.example/auth/step-up?next="
+    )
