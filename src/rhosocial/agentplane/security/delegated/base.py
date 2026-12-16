@@ -9,6 +9,8 @@ makes redemption require the same subject the link was issued for.
 
 from __future__ import annotations
 
+import hashlib
+import json
 import math
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
@@ -26,6 +28,49 @@ CTX = "ctx"
 DEFAULT_TTL_SECONDS = 300
 DEFAULT_WAIT_SECONDS = 300
 DEFAULT_POLL_INTERVAL = 1.0
+
+#: Link lifecycle. ``pending`` is the only decidable state; ``denied`` and
+#: ``expired`` are terminal, as are the outcomes of an execution.
+STATE_PENDING = "pending"
+STATE_APPROVED = "approved"
+STATE_DENIED = "denied"
+STATE_EXPIRED = "expired"
+STATE_EXECUTED = "executed"
+STATE_COMPLETED = "completed"
+STATE_FAILED = "failed"
+STATE_CANCELLED = "cancelled"
+STATES = (
+    STATE_PENDING,
+    STATE_APPROVED,
+    STATE_DENIED,
+    STATE_EXPIRED,
+    STATE_EXECUTED,
+    STATE_COMPLETED,
+    STATE_FAILED,
+    STATE_CANCELLED,
+)
+#: The only state in which a decision may be recorded.
+DECIDABLE = frozenset({STATE_PENDING})
+#: States that cannot move anywhere else.
+TERMINAL = frozenset(
+    {STATE_DENIED, STATE_EXPIRED, STATE_COMPLETED, STATE_FAILED, STATE_CANCELLED}
+)
+
+#: What the person may choose.
+DECISION_APPROVE = "approve"
+DECISION_DENY = "deny"
+DECISIONS = (DECISION_APPROVE, DECISION_DENY)
+
+#: What the requester may learn after execution.
+RESULT_NONE = "none"
+RESULT_DECISION = "decision"
+RESULT_PAYLOAD = "payload"
+RESULT_MODES = (RESULT_NONE, RESULT_DECISION, RESULT_PAYLOAD)
+
+#: Execution is a separate window from the decision window.
+DEFAULT_GRANT_TTL_SECONDS = 600
+DEFAULT_RESULT_TTL_SECONDS = 120
+DEFAULT_MAX_EXECUTIONS = 1
 
 #: Reason risk levels, from "just explain" to "the person must weigh this".
 RISK_INFO = "info"
@@ -173,12 +218,28 @@ class UsageEntry:
     subject_binding: bool = False
     #: The closed reason vocabulary for this purpose, when it has one.
     reasons: ReasonPolicy | None = None
+    #: How long the approval may be executed after it is given.
+    grant_ttl_seconds: int = DEFAULT_GRANT_TTL_SECONDS
+    #: What the requester may learn: nothing, the decision, or a one-time payload.
+    result_mode: str = RESULT_NONE
+    #: How long a payload result stays readable.
+    result_ttl_seconds: int = DEFAULT_RESULT_TTL_SECONDS
+    #: How many times one approval may execute.
+    max_executions: int = DEFAULT_MAX_EXECUTIONS
 
     def __post_init__(self) -> None:
         if not self.purpose:
             raise ValueError("usage purpose is required")
         if self.ttl_seconds <= 0:
             raise ValueError("usage ttl_seconds must be positive")
+        if self.grant_ttl_seconds <= 0:
+            raise ValueError("usage grant_ttl_seconds must be positive")
+        if self.result_mode not in RESULT_MODES:
+            raise ValueError(f"unknown result_mode {self.result_mode!r}")
+        if self.result_ttl_seconds <= 0:
+            raise ValueError("usage result_ttl_seconds must be positive")
+        if self.max_executions < 1:
+            raise ValueError("usage max_executions must be at least 1")
 
 
 @dataclass(frozen=True)
@@ -206,6 +267,20 @@ class Delegation:
     expires_at: datetime | None = None
     #: The reasons the requester gave, snapshotted when the link was issued.
     reasons: DelegationReasons | None = None
+    #: The state the link is in, after the clocks are applied.
+    state: str = STATE_PENDING
+    #: Who asked for the link (a model or service instance, never the subject).
+    requester: str | None = None
+    #: When an approval stops being executable.
+    grant_expires_at: datetime | None = None
+    #: ``none`` / ``decision`` / ``payload``, snapshotted at issue time.
+    result_mode: str = RESULT_NONE
+    executions: int = 0
+    max_executions: int = DEFAULT_MAX_EXECUTIONS
+    decided_at: datetime | None = None
+    decided_subject: str | None = None
+    #: Digest of the parameters the approval covers.
+    approved_params_digest: str | None = None
 
 
 @dataclass(frozen=True)
@@ -266,6 +341,86 @@ def describe_usage(usage: UsageEntry, locale: str = "en") -> dict[str, Any]:
         "reason_max_selected": policy.max_selected,
         "reasons": reasons,
     }
+
+
+def derive_state(
+    state: str | None,
+    *,
+    now: datetime,
+    link_expires_at: datetime | None = None,
+    grant_expires_at: datetime | None = None,
+) -> str:
+    """The state a link is *in*, given the clocks.
+
+    Expiry is derived, never stored: a pending link past its decision window
+    and an approved link past its grant window both read as ``expired``. A row
+    written before this vocabulary existed (``redeemed``) is also ``expired``,
+    because nothing can decide or execute it any more.
+    """
+    if state == STATE_PENDING:
+        if link_expires_at is not None and now >= link_expires_at:
+            return STATE_EXPIRED
+        return STATE_PENDING
+    if state == STATE_APPROVED:
+        if grant_expires_at is not None and now >= grant_expires_at:
+            return STATE_EXPIRED
+        return STATE_APPROVED
+    if state in STATES:
+        return state
+    return STATE_EXPIRED
+
+
+def can_decide(state: str, *, now: datetime, link_expires_at: datetime | None) -> bool:
+    """Only an unexpired pending link may be decided."""
+    return derive_state(state, now=now, link_expires_at=link_expires_at) == STATE_PENDING
+
+
+def can_execute(
+    state: str,
+    *,
+    now: datetime,
+    grant_expires_at: datetime | None,
+    executions: int,
+    max_executions: int,
+) -> bool:
+    """An approval executes inside its grant window, up to its declared count."""
+    effective = derive_state(
+        state, now=now, grant_expires_at=grant_expires_at
+    )
+    return (
+        effective == STATE_APPROVED
+        and executions < max_executions
+    )
+
+
+def params_digest(params: Mapping[str, Any]) -> str:
+    """A stable digest of the parameters an approval covers."""
+    canonical = json.dumps(params, sort_keys=True, separators=(",", ":"), default=str)
+    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+
+
+def params_match(approved: Mapping[str, Any] | None, presented: Mapping[str, Any]) -> bool:
+    """Whether *presented* is exactly what was approved (no extras either way)."""
+    if approved is None:
+        return False
+    return params_digest(approved) == params_digest(presented)
+
+
+def actor_requester(ctx: Any) -> str | None:
+    """Who asked for the link: a transport-provided requester, else the subject."""
+    transport = getattr(ctx, "transport", None) or {}
+    resources = getattr(ctx, "resources", None) or {}
+    candidates = (
+        transport.get("requester"),
+        resources.get("requester"),
+        transport.get("mcp_client"),
+    )
+    for candidate in candidates:
+        if candidate:
+            return str(candidate)
+    identity = getattr(ctx, "identity", None)
+    subject = getattr(identity, "subject", None) if identity is not None else None
+    return str(subject) if subject else None
 
 
 class LinkForwarder(Protocol):
