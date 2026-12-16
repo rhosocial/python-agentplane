@@ -207,6 +207,88 @@ async def test_a_single_exchange_is_the_expected_unavailable() -> None:
         await _SdkElicitation(context).url(MESSAGE, LINK_URL, "token-1")
 
 
+# --- a session that closes out from under the call ----------------------------
+
+
+class _Adapter:
+    """The action layer's capability, backed by the real SDK adapter.
+
+    The point of the pair is that the classification (expected vs unexpected)
+    happens in ``_SdkElicitation`` and the quiet fallback happens in the action
+    layer; testing either in isolation would not prove the log stays clean.
+    """
+
+    def __init__(self, context: object) -> None:
+        self._impl = _SdkElicitation(context)
+        self.session = self._impl.session
+        self.supports_url = self._impl.supports_url
+
+    async def url(self, message: str, url: str, elicitation_id: str) -> str:
+        return await self._impl.url(message, url, elicitation_id)
+
+    async def complete(self, elicitation_id: str) -> None:
+        await self._impl.complete(elicitation_id)
+
+
+def _closed_connection_error():
+    from mcp.shared.exceptions import MCPError
+    from mcp_types import CONNECTION_CLOSED
+
+    return MCPError(code=CONNECTION_CLOSED, message="Connection closed")
+
+
+async def test_a_closed_session_is_the_expected_unavailable() -> None:
+    """The JSON-RPC dispatcher answers ``CONNECTION_CLOSED`` after the peer left.
+
+    Nobody can answer a request on a session that is gone, which is the same
+    situation as "this transport has no back channel": normalize it so callers
+    have one expected shape to handle.
+    """
+    context = _FakeSdkContext(_FakeSession(), error=_closed_connection_error())
+
+    with pytest.raises(ElicitationUnavailable):
+        await _SdkElicitation(context).url(MESSAGE, LINK_URL, "token-1")
+
+
+async def test_a_closed_memory_stream_is_the_expected_unavailable() -> None:
+    """anyio's stream errors are the other spelling of "the peer went away"."""
+    import anyio
+
+    context = _FakeSdkContext(_FakeSession(), error=anyio.ClosedResourceError())
+
+    with pytest.raises(ElicitationUnavailable):
+        await _SdkElicitation(context).url(MESSAGE, LINK_URL, "token-1")
+
+
+async def test_an_unknown_failure_is_not_reclassified() -> None:
+    """A blanket catch here would turn a bug in this module into "the client
+    could not answer", and the action layer would stop warning about it."""
+    context = _FakeSdkContext(_FakeSession(), error=RuntimeError("tLS handshake"))
+
+    with pytest.raises(RuntimeError, match="tLS handshake"):
+        await _SdkElicitation(context).url(MESSAGE, LINK_URL, "token-1")
+
+
+async def test_a_session_closed_mid_call_falls_back_without_a_warning(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """The stage-3 finding: an external close was logged with a stack trace.
+
+    It is an expected unavailability, so the log stays at debug and the link is
+    still shown in the tool result.
+    """
+    store = _store()
+    link = await store.issue(purpose="update_card")
+    adapter = _Adapter(_FakeSdkContext(_FakeSession(), error=_closed_connection_error()))
+
+    with caplog.at_level(logging.DEBUG):
+        result = await _ask(store, adapter, link.uuid)
+
+    assert result is None
+    assert not [record for record in caplog.records if record.levelno >= logging.WARNING]
+    assert await store.state(link.uuid) == "pending"
+
+
 # --- the action-layer boundary ------------------------------------------------
 
 

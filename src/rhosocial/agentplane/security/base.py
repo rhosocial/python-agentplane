@@ -5,20 +5,41 @@
 Nothing here performs I/O, awaits, or reaches a protocol. The sync and async
 resolver/limiter implementations live in their own modules and never import
 each other.
+
+:class:`Principal` deliberately carries both halves of an identity that the
+four shells need: *who* the caller is (``subject``, which is the authorization
+server's ``sub``) and *how* the credential was obtained (``client_id``,
+``issuer``, ``resource``, ``expires_at``, ``token_id``). Keeping them in one
+frozen object is what lets a JWT resource server, a static operator key and a
+CLI session produce the same value — and therefore the same authorization
+decision — without a translation layer that could disagree with itself.
 """
 
 from __future__ import annotations
 
 import re
-from collections.abc import Mapping
-from dataclasses import dataclass, field
+from collections.abc import Iterable, Mapping
+from dataclasses import dataclass
 from types import MappingProxyType
 from typing import Any
 
 from ..errors import ValidationError
 
+__all__ = [
+    "Principal",
+    "RateLimit",
+    "SELF_ISSUED",
+    "validate_scope",
+]
+
 _SCOPE_RE = re.compile(r"^[a-z][a-z0-9_]*\.[a-z][a-z0-9_]*:[a-z][a-z0-9_]*$")
 _UNITS = {"second": 1.0, "minute": 60.0, "hour": 3600.0}
+
+#: ``client_id`` for a credential a service minted itself.  Not an empty
+#: string: an empty ``client_id`` reads as "a client that failed to identify
+#: itself", which is a different thing from "there is no client", and the two
+#: show up differently when a log line is read six months later.
+SELF_ISSUED = "self"
 
 
 def validate_scope(scope: str) -> str:
@@ -60,14 +81,83 @@ def _empty_claims() -> Mapping[str, Any]:
     return MappingProxyType({})
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, init=False)
 class Principal:
-    """Authenticated principal: the single source of scopes and claims."""
+    """An authenticated caller, frozen because it is an authorization decision.
+
+    :param subject: the authorization server's ``sub`` — the identity *outside*
+        this service. Every per-user predicate is keyed on it.
+    :param scopes: the scopes the credential carries.
+    :param claims: the token's claims, when the credential was a JWT. Empty
+        for credentials that were not tokens.
+    :param rate: a per-principal allowance, when a feature declared one.
+    :param client_id: which client presented the credential.  For a credential
+        the service issued itself there is no client to name, so
+        :data:`SELF_ISSUED`.
+    :param issuer: the authorization server that signed the credential. Unique
+        per issuer per RFC 7662 §2.2, which is why it is part of the identity
+        rather than a log field.
+    :param resource: the RFC 8707 resource indicator the credential was issued
+        for.
+    :param expires_at: POSIX timestamp, or ``None`` for a non-expiring credential.
+    :param token_id: the ``jti``, for correlating a request with the issuer's
+        own logs. Never an authorization input.
+
+    ``central_user_id`` is accepted as a keyword alias for ``subject`` and read
+    back as a property. The two names are the same fact under two vocabularies
+    — the service's own ("the central directory's user") and the framework's
+    ("the subject of this credential") — and callers moving between them
+    should not have to guess which one a constructor takes.
+    """
 
     subject: str
-    scopes: frozenset[str] = frozenset()
-    claims: Mapping[str, Any] = field(default_factory=_empty_claims)
-    rate: RateLimit | None = None
+    scopes: frozenset[str]
+    claims: Mapping[str, Any]
+    rate: RateLimit | None
+    client_id: str
+    issuer: str
+    resource: str
+    expires_at: int | None
+    token_id: str | None
+
+    def __init__(
+        self,
+        subject: str | None = None,
+        scopes: Iterable[str] = (),
+        *,
+        central_user_id: str | None = None,
+        claims: Mapping[str, Any] | None = None,
+        rate: RateLimit | None = None,
+        client_id: str = SELF_ISSUED,
+        issuer: str = "",
+        resource: str = "",
+        expires_at: int | None = None,
+        token_id: str | None = None,
+    ) -> None:
+        resolved = subject if subject is not None else central_user_id
+        if resolved is None:
+            raise TypeError("Principal needs a subject (or central_user_id=...)")
+        object.__setattr__(self, "subject", str(resolved))
+        object.__setattr__(self, "scopes", frozenset(scopes))
+        object.__setattr__(
+            self,
+            "claims",
+            MappingProxyType(dict(claims)) if claims is not None else _empty_claims(),
+        )
+        object.__setattr__(self, "rate", rate)
+        object.__setattr__(self, "client_id", client_id)
+        object.__setattr__(self, "issuer", issuer)
+        object.__setattr__(self, "resource", resource)
+        object.__setattr__(self, "expires_at", expires_at)
+        object.__setattr__(self, "token_id", token_id)
+
+    @property
+    def central_user_id(self) -> str:
+        """The ``sub`` under the vocabulary a resource server uses."""
+        return self.subject
 
     def has_scope(self, scope: str) -> bool:
         return scope in self.scopes
+
+    def __str__(self) -> str:  # pragma: no cover - display only
+        return f"{self.subject} via {self.client_id}"

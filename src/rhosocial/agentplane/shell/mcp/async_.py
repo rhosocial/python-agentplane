@@ -18,8 +18,8 @@ from mcp.server.mcpserver import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 from mcp.server.mcpserver.tools.base import Tool
 from mcp.server.mcpserver.utilities.func_metadata import ArgModelBase, FuncMetadata
-from mcp.shared.exceptions import NoBackChannelError
-from mcp_types import ToolAnnotations
+from mcp.shared.exceptions import MCPError, NoBackChannelError
+from mcp_types import CONNECTION_CLOSED, ToolAnnotations
 from pydantic import ConfigDict, Field, create_model
 
 from ...actions import ActionSpec, McpBinding
@@ -108,6 +108,16 @@ class _SdkElicitation:
             )
         except NoBackChannelError as exc:
             raise ElicitationUnavailable(str(exc)) from exc
+        except Exception as exc:  # noqa: BLE001 - classified below
+            if _session_unavailable(exc):
+                # The session was closed out from under the call (the client
+                # disappeared, or a proxy ended the stream). That is the same
+                # *expected* shape as "this transport has no back channel":
+                # nobody can answer, so the caller falls back to showing the
+                # URL, and it must not leave a stack trace in the log where an
+                # operator would read it as a defect in this process.
+                raise ElicitationUnavailable(f"the MCP session is no longer usable: {exc}") from exc
+            raise
         action = getattr(result, "action", None)
         value = getattr(action, "value", action)
         if not isinstance(value, str) or value not in ELICITATION_ACTIONS:
@@ -118,6 +128,33 @@ class _SdkElicitation:
 
     async def complete(self, elicitation_id: str) -> None:
         await self._context.session.send_elicit_complete(elicitation_id)
+
+
+def _session_unavailable(exc: BaseException) -> bool:
+    """Whether *exc* means "this conversation is over", not "this code is wrong".
+
+    Three signals, all raised by the SDK's peer when the transport underneath it
+    is gone rather than by anything this process did:
+
+    * an ``MCPError`` carrying ``CONNECTION_CLOSED`` — what the JSON-RPC
+      dispatcher raises for a request sent after the peer closed;
+    * ``anyio.ClosedResourceError`` / ``BrokenResourceError`` — the memory
+      object streams a closed session leaves behind;
+    * ``anyio.EndOfStream`` — the peer went away while a response was awaited.
+
+    Anything else is a real defect and is deliberately not classified: a blanket
+    ``except`` here would turn a bug in this module into "the client could not
+    answer".
+    """
+    if isinstance(exc, MCPError):
+        return exc.code == CONNECTION_CLOSED
+    try:
+        import anyio
+    except ImportError:  # pragma: no cover - anyio ships with the MCP SDK
+        return False
+    return isinstance(
+        exc, (anyio.ClosedResourceError, anyio.BrokenResourceError, anyio.EndOfStream)
+    )
 
 
 def mount(application: AsyncApplication, server: MCPServer) -> None:

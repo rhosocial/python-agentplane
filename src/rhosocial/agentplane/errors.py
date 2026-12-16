@@ -80,6 +80,20 @@ class ValidationError(AgentplaneError):
     code = "validation_error"
 
 
+class ConfigurationError(ValidationError):
+    """A declaration or a deployment setting is refused at construction.
+
+    Raised while wiring an application, never while serving one: a scope
+    vocabulary naming an unknown scope, a token audience that is not https, a
+    transport flag combined with something that contradicts it. Finding these
+    at the first request means a client is already retrying, so the error
+    belongs to startup. It is a :class:`ValidationError` because nothing about
+    the *caller* was wrong.
+    """
+
+    code = "configuration_error"
+
+
 class NotFound(AgentplaneError):
     """The requested object/action does not exist in this service (REST 404)."""
 
@@ -112,6 +126,30 @@ class ServiceUnavailable(AgentplaneError):
 
 class StorageUnavailable(ServiceUnavailable):
     """The backing store cannot answer right now (503)."""
+
+
+class JwkUnavailable(ServiceUnavailable):
+    """No usable signing key, and no way to obtain one.
+
+    Distinct from "this ``kid`` is unknown": an unknown key is a token problem
+    and triggers one refresh, while this says the verifier holds no key
+    material at all. The first is a client's mistake, the second is this
+    deployment's, and collapsing them sends an operator to rotate a credential
+    that was never at fault.
+    """
+
+    code = "signing_key_unavailable"
+
+
+class PrincipalNotResolved(AgentplaneError):
+    """An identity is verified, but its projection was never resolved.
+
+    Kept apart from :class:`Unauthenticated` for a practical reason: both look
+    identical to a client, but only one is about the token. A 401 here would
+    send an operator to inspect a credential that is perfectly fine.
+    """
+
+    code = "principal_not_resolved"
 
 
 class PayloadTooLarge(AgentplaneError):

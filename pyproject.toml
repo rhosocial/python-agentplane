@@ -37,6 +37,10 @@ dev = [
     "pytest-asyncio",
     "pytest-cov",
     "pytest-mock",
+    # The MCP transport tests drive a real ASGI lifespan (session manager) and
+    # one test talks to a live loopback listener, which the in-process ASGI
+    # transport cannot do for an SSE response that stays open.
+    "asgi-lifespan>=2.1",
     "ruff",
     "black",
     "isort",
