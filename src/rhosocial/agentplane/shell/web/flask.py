@@ -70,9 +70,20 @@ def mount_delegated_pages(
         cookie = request.cookies.get(pages.csrf.cookie_name)
         return _to_response(pages.view(token, csrf_cookie=cookie))
 
-    def submit(token: str) -> ResponseReturnValue:
+    def decide(token: str) -> ResponseReturnValue:
         cookie = request.cookies.get(pages.csrf.cookie_name)
-        return _to_response(pages.submit(token, form=request.form.to_dict(), csrf_cookie=cookie))
+        return _to_response(
+            pages.decide(token, form=request.form.to_dict(), csrf_cookie=cookie)
+        )
+
+    def execute(token: str) -> ResponseReturnValue:
+        cookie = request.cookies.get(pages.csrf.cookie_name)
+        return _to_response(
+            pages.execute(token, form=request.form.to_dict(), csrf_cookie=cookie)
+        )
+
+    def result(token: str) -> ResponseReturnValue:
+        return _to_response(pages.result(token))
 
     app.add_url_rule(
         f"{base}/<token>", endpoint="agentplane_delegated_view", view_func=view, methods=["GET"]
@@ -80,8 +91,20 @@ def mount_delegated_pages(
     app.add_url_rule(
         f"{base}/<token>",
         endpoint="agentplane_delegated_submit",
-        view_func=submit,
+        view_func=decide,
         methods=["POST"],
+    )
+    app.add_url_rule(
+        f"{base}/<token>/execute",
+        endpoint="agentplane_delegated_execute",
+        view_func=execute,
+        methods=["POST"],
+    )
+    app.add_url_rule(
+        f"{base}/<token>/result",
+        endpoint="agentplane_delegated_result",
+        view_func=result,
+        methods=["GET"],
     )
 
 

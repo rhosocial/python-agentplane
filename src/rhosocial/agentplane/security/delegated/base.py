@@ -469,6 +469,7 @@ class LinkStatus:
     token: str
     state: str
     purpose: str
+    subject: str | None = None
     requester: str | None = None
     decision: str | None = None
     link_expires_at: datetime | None = None
@@ -478,6 +479,8 @@ class LinkStatus:
     result_mode: str = RESULT_NONE
     result_available: bool = False
     result: Any = None
+    #: The link's own parameters, as issued. They are what an execution maps.
+    fields: Mapping[str, Any] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)

@@ -13,7 +13,7 @@
     <h2>Why this was requested</h2>
     <ul>
       {% for code, label in reason_labels %}
-      <li><code>{{ code }}</code> ? {{ label }}</li>
+      <li><code>{{ code }}</code> — {{ label }}</li>
       {% endfor %}
     </ul>
     {% endif %}
@@ -27,7 +27,8 @@
       {% for name, value in fields.items() %}
       <label>{{ name }} <input name="{{ name }}" value="{{ value }}"></label>
       {% endfor %}
-      <button type="submit">Confirm</button>
+      <button type="submit" name="decision" value="approve">Approve</button>
+      <button type="submit" name="decision" value="deny">Deny</button>
     </form>
   </main>
 </body>

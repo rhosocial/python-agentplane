@@ -61,8 +61,10 @@ class AsyncDelegatedLinkRestService:
         deadline = asyncio.get_running_loop().time() + budget
         while True:
             state = await self.transport.link_state(token)
-            if state == "redeemed":
+            if state in ("approved", "executed", "completed"):
                 return DelegationResult(status="completed", data=token)
+            if state in ("denied", "failed", "cancelled"):
+                return DelegationResult(status=state)
             if state == "expired":
                 return DelegationResult(status="expired")
             if state is None:

@@ -250,7 +250,7 @@ def _assert_full_flow(client: Any) -> None:
     assert submit.status_code == 200, submit.text
     assert CARD_CALLS == [{"who": "alice", "card": "4111"}]
     assert AUDITS == [("card.update", "anonymous", True, "ok")]
-    assert _state(client, token) == "redeemed"
+    assert _state(client, token) == "completed"
 
     assert client.get(f"/auth/delegated/{token}").status_code == 410
     assert client.post(f"/auth/delegated/{token}", data={"csrf_token": csrf}).status_code == 410
@@ -313,7 +313,7 @@ def _assert_step_up_refuses_once_then_accepts(client: Any) -> None:
     accepted = client.post(f"/auth/delegated/{token}", data={"csrf_token": csrf})
     assert accepted.status_code == 200
     assert CARD_CALLS == [{"who": "alice", "card": "4111"}]
-    assert _state(client, token) == "redeemed"
+    assert _state(client, token) == "completed"
 
 
 def test_flask_step_up_refuses_once_then_accepts() -> None:

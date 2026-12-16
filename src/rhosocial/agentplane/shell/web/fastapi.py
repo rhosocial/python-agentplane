@@ -76,10 +76,18 @@ def mount_delegated_pages(
         cookie = request.cookies.get(pages.csrf.cookie_name)
         return _to_response(await pages.view(token, csrf_cookie=cookie))
 
-    async def submit(token: str, request: Request) -> Response:
+    async def decide(token: str, request: Request) -> Response:
         cookie = request.cookies.get(pages.csrf.cookie_name)
         form = await _form(request)
-        return _to_response(await pages.submit(token, form=form, csrf_cookie=cookie))
+        return _to_response(await pages.decide(token, form=form, csrf_cookie=cookie))
+
+    async def execute(token: str, request: Request) -> Response:
+        cookie = request.cookies.get(pages.csrf.cookie_name)
+        form = await _form(request)
+        return _to_response(await pages.execute(token, form=form, csrf_cookie=cookie))
+
+    async def result(token: str, request: Request) -> Response:
+        return _to_response(await pages.result(token))
 
     app.add_api_route(
         f"{base}/{{token}}",
@@ -90,10 +98,24 @@ def mount_delegated_pages(
     )
     app.add_api_route(
         f"{base}/{{token}}",
-        submit,
+        decide,
         methods=["POST"],
         include_in_schema=False,
         name="agentplane_delegated_submit",
+    )
+    app.add_api_route(
+        f"{base}/{{token}}/execute",
+        execute,
+        methods=["POST"],
+        include_in_schema=False,
+        name="agentplane_delegated_execute",
+    )
+    app.add_api_route(
+        f"{base}/{{token}}/result",
+        result,
+        methods=["GET"],
+        include_in_schema=False,
+        name="agentplane_delegated_result",
     )
 
 

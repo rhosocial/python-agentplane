@@ -379,6 +379,7 @@ class InMemoryDelegatedLinkStore:
             token=token,
             state=state,
             purpose=str(rec["purpose"]),
+            subject=rec.get("subject"),
             requester=rec.get("requester"),
             decision=rec.get("decision"),
             link_expires_at=rec.get("expires_at"),
@@ -388,6 +389,7 @@ class InMemoryDelegatedLinkStore:
             result_mode=str(rec.get("result_mode") or "none"),
             result_available=available,
             result=result,
+            fields=dict(rec.get("fields") or {}),
         )
 
     def view_result(self, token: str, *, subject: str | None = None) -> Any:

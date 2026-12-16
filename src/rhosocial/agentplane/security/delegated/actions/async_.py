@@ -88,8 +88,10 @@ class AsyncWaitForDelegatedLink(AsyncAction):
             state = await self._store.state(data.token)
             if state is None:
                 return {"status": "invalid", "data": None}
-            if state == "redeemed":
+            if state in ("approved", "executed", "completed"):
                 return {"status": "completed", "data": {"uuid": data.token}}
+            if state in ("denied", "failed", "cancelled"):
+                return {"status": state, "data": None}
             if state == "expired":
                 return {"status": "expired", "data": None}
             remaining = deadline - _now(self._clock)

@@ -1,0 +1,18 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{{ "Approved" if decision == "approved" else "Denied" }}: {{ purpose }}</title>
+</head>
+<body>
+  <main>
+    <h1>{{ "Approved" if decision == "approved" else "Denied" }}: {{ purpose }}</h1>
+    {% if decision == "approved" %}
+    <p>The action was approved. It may still be executed within its grant window.</p>
+    {% else %}
+    <p>The action was denied. Nothing was executed.</p>
+    {% endif %}
+  </main>
+</body>
+</html>

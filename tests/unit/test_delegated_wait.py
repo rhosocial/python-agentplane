@@ -97,10 +97,10 @@ async def test_zero_timeout_observes_once_and_returns() -> None:
     assert result == {"status": "timeout", "data": None}
 
 
-async def test_redeemed_completes_without_sleeping() -> None:
+async def test_a_decision_completes_the_wait_without_sleeping() -> None:
     store = _store()
     link = await store.issue(purpose="update_card")
-    await store.redeem(link.uuid)
+    await store.decide(link.uuid, decision="approve")
     clock = FakeClock()
 
     result = await _wait(_action(store, clock), link.uuid, timeout=5)
@@ -131,7 +131,7 @@ async def test_unknown_token_is_invalid() -> None:
 async def test_wait_never_returns_private_link_fields() -> None:
     store = _store()
     link = await store.issue(purpose="update_card", card="4111")
-    await store.redeem(link.uuid)
+    await store.decide(link.uuid, decision="approve")
 
     result = await _wait(_action(store, FakeClock()), link.uuid, timeout=5)
 
