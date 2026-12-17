@@ -12,10 +12,12 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass, field
+from functools import total_ordering
 
 _CORE = re.compile(r"^(?P<major>\d+)\.(?P<minor>\d+)\.(?P<patch>\d+)$")
-#: PEP 440's markers, mapped to their semver position. The marker must follow
-#: the patch number, which is why these are anchored and ordered.
+#: PEP 440's markers, mapped to their semver position. They only apply to a
+#: value that carries no hyphen yet, so reading a normalised value again leaves
+#: it alone.
 _PEP440 = (
     (re.compile(r"\.dev(?P<n>\d+)$"), r"-dev\g<n>"),
     (re.compile(r"rc(?P<n>\d+)$"), r"-rc\g<n>"),
@@ -32,7 +34,13 @@ class ManifestVersionError(ValueError):
     """The value is not a version this platform can read."""
 
 
-@dataclass(frozen=True, order=True)
+def _identifier_key(identifier: str) -> tuple[int, object]:
+    """Order one prerelease identifier: numbers first, numerically (semver)."""
+    return (0, int(identifier)) if identifier.isdigit() else (1, identifier)
+
+
+@total_ordering
+@dataclass(frozen=True)
 class AppVersion:
     """A comparable version: numbers, then prerelease, then build metadata."""
 
@@ -56,10 +64,11 @@ class AppVersion:
             raise ManifestVersionError("a version is required")
         if text[:1] in ("v", "V"):
             text = text[1:]
-        for pattern, replacement in _PEP440:
-            if pattern.search(text):
-                text = pattern.sub(replacement, text)
-                break
+        if "-" not in text:
+            for pattern, replacement in _PEP440:
+                if pattern.search(text):
+                    text = pattern.sub(replacement, text)
+                    break
         if not _SEMVER.match(text):
             raise ManifestVersionError(f"not a semver version: {raw!r}")
 
@@ -80,6 +89,19 @@ class AppVersion:
             prerelease=prerelease,
             build=build,
         )
+
+    def _order_key(self) -> tuple[object, ...]:
+        """Sort key: a prerelease precedes its release, numbers compare as numbers."""
+        if self.prerelease:
+            tag: tuple[object, ...] = (0, tuple(_identifier_key(p) for p in self.prerelease))
+        else:
+            tag = (1, ())
+        return (self.major, self.minor, self.patch, tag)
+
+    def __lt__(self, other: object) -> bool:
+        if not isinstance(other, AppVersion):
+            return NotImplemented
+        return self._order_key() < other._order_key()
 
     def __str__(self) -> str:
         """The canonical semver spelling, without a leading ``v``."""

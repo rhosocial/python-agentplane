@@ -1,0 +1,57 @@
+{
+  "schema_version": 1,
+  "app_id": "ghat",
+  "name": "GitHub Actions Tracker",
+  "version": "1.0.0.dev1",
+  "build": {
+    "revision": "3f2c1d0",
+    "built_at": "2026-12-17T09:00:00Z"
+  },
+  "owner": {
+    "name": "Rho Social",
+    "contact": "ops@example.com"
+  },
+  "languages": ["en", "zh-CN"],
+  "default_language": "en",
+  "entry_points": {
+    "web": "https://ghat.example.com/",
+    "rest": "https://ghat.example.com/api/v1",
+    "mcp": "https://ghat.example.com/mcp"
+  },
+  "health": {
+    "live": "https://ghat.example.com/livez",
+    "ready": "https://ghat.example.com/readyz"
+  },
+  "identity": {
+    "binding": "token_claims",
+    "audience": "ghat",
+    "scopes": ["ghat.runs:read", "ghat.repos:write"]
+  },
+  "permissions": [
+    {
+      "name": "ghat.runs:read",
+      "label": {"en": "Read runs", "zh-CN": "读取运行"}
+    }
+  ],
+  "widgets": [
+    {
+      "id": "latest-runs",
+      "kind": "summary",
+      "title": {"en": "Latest runs", "zh-CN": "最近运行"},
+      "url": "https://ghat.example.com/internal/widgets/latest-runs",
+      "required_permission": "ghat.runs:read",
+      "size": "wide",
+      "refresh_seconds": 60
+    },
+    {
+      "id": "open-console",
+      "kind": "link",
+      "title": {"en": "Open tracker", "zh-CN": "打开 tracker"},
+      "url": "https://ghat.example.com/"
+    }
+  ],
+  "feeds": [],
+  "capabilities": {
+    "directory_snapshot": false
+  }
+}

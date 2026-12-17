@@ -15,7 +15,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field
 from typing import Any
 
-from .version import AppVersion
+from .version import AppVersion, ManifestVersionError
 
 #: The manifest fields this platform understands. Unknown fields are ignored,
 #: so an application may publish extra data without breaking an older console.
@@ -25,9 +25,9 @@ _APP_ID = re.compile(r"^[a-z][a-z0-9_-]*$")
 _LANGUAGE = re.compile(r"^[a-z]{2,3}(-[A-Za-z0-9]{2,8})*$")
 _URL = re.compile(r"^https?://\S+$")
 #: Widget kinds the dashboard can render today. ``embed`` is reserved: a valid
-#: declaration, but the console skips it until the sandbox contract lands.
+#: declaration, but the console skips it until the sandbox contract lands. Any
+#: other kind is kept in the manifest and skipped the same way.
 SUPPORTED_WIDGET_KINDS = frozenset({"summary", "link"})
-KNOWN_WIDGET_KINDS = SUPPORTED_WIDGET_KINDS | {"embed"}
 
 
 class ManifestError(ValueError):
@@ -103,8 +103,10 @@ class WidgetDescriptor:
         if not widget_id:
             raise ManifestError("a widget needs an id")
         kind = str(raw.get("kind") or "")
-        if kind not in KNOWN_WIDGET_KINDS:
-            raise ManifestError(f"widget {widget_id!r} has an unknown kind {kind!r}")
+        if not kind:
+            raise ManifestError(f"widget {widget_id!r} needs a kind")
+        # An unknown kind is a newer platform's widget: keep it for the record,
+        # and let the dashboard skip what it cannot render (see the spec).
         url = str(raw.get("url") or "")
         if kind != "summary" and not _URL.match(url):
             raise ManifestError(f"widget {widget_id!r} needs an http(s) url")
@@ -209,10 +211,8 @@ class AppManifest:
         if not isinstance(raw, Mapping):
             raise ManifestError("a manifest must be an object")
         schema_version = raw.get("schema_version", SCHEMA_VERSION)
-        try:
-            schema_version = int(schema_version)
-        except (TypeError, ValueError) as exc:
-            raise ManifestError("schema_version must be an integer") from exc
+        if isinstance(schema_version, bool) or not isinstance(schema_version, int):
+            raise ManifestError("schema_version must be an integer")
         if schema_version < 1:
             raise ManifestError("schema_version must be at least 1")
 
@@ -226,21 +226,28 @@ class AppManifest:
         languages_raw = raw.get("languages") or ()
         if not isinstance(languages_raw, (list, tuple)) or not languages_raw:
             raise ManifestError("languages must be a non-empty list")
-        languages = tuple(str(item) for item in languages_raw)
+        # ``zh_CN`` is the catalogue spelling this project ships; BCP 47 spells
+        # it ``zh-CN``, so the underscore is normalised rather than refused.
+        languages = tuple(str(item).replace("_", "-") for item in languages_raw)
         for language in languages:
             if not _LANGUAGE.match(language):
                 raise ManifestError(f"not a language tag: {language!r}")
-        default_language = str(raw.get("default_language") or "")
+        default_language = str(raw.get("default_language") or "").replace("_", "-")
         if default_language not in languages:
             raise ManifestError("default_language must be one of the declared languages")
 
         entry_points = cls._url_map(raw.get("entry_points"), "entry_points")
         health = cls._url_map(raw.get("health"), "health")
 
+        try:
+            version = AppVersion.parse(raw.get("version"))
+        except ManifestVersionError as exc:
+            raise ManifestError(str(exc)) from exc
+
         return cls(
             app_id=app_id,
             name=name,
-            version=AppVersion.parse(raw.get("version")),
+            version=version,
             languages=languages,
             default_language=default_language,
             schema_version=schema_version,
