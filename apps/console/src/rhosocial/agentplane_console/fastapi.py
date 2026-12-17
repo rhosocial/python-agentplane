@@ -261,8 +261,3 @@ class FastApiConsole:
     def respond(page: Page) -> HTMLResponse:
         """One neutral page as the HTTP response this adapter sends."""
         return HTMLResponse(page.body, status_code=page.status, headers=dict(page.headers))
-
-
-def create_app(settings: ConsoleSettings | None = None, **kwargs: Any) -> FastAPI:
-    """The factory uvicorn points at; the entry point owns the services."""
-    return FastApiConsole(settings or ConsoleSettings.from_env(), **kwargs).build()
