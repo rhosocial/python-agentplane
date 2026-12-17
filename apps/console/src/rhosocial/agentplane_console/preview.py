@@ -178,7 +178,7 @@ class PreviewRegistry:
                     WidgetDescriptor(
                         id="open",
                         kind="link",
-                        title={"en": "Open the tracker", "zh_CN": "打开 tracker"},
+                        title={"en": "Tracker home", "zh_CN": "Tracker 首页"},
                         url="https://tracker.example/",
                     ),
                 ),
