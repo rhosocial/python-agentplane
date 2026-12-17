@@ -135,22 +135,22 @@ msgid "No items."
 msgstr "No hay elementos."
 
 msgid "Action"
-msgstr "Acci?n"
+msgstr "Acción"
 
 msgid "Actor"
 msgstr "Autor"
 
 msgid "Add"
-msgstr "A?adir"
+msgstr "Añadir"
 
 msgid "Add member"
-msgstr "A?adir miembro"
+msgstr "Añadir miembro"
 
 msgid "At"
 msgstr "Fecha"
 
 msgid "Audit"
-msgstr "Auditor?a"
+msgstr "Auditoría"
 
 msgid "Entity"
 msgstr "Entidad"
@@ -168,16 +168,16 @@ msgid "Member"
 msgstr "Miembro"
 
 msgid "No audit rows yet."
-msgstr "A?n no hay registros de auditor?a."
+msgstr "Aún no hay registros de auditoría."
 
 msgid "No groups yet."
-msgstr "A?n no hay grupos."
+msgstr "Aún no hay grupos."
 
 msgid "No members yet."
-msgstr "A?n no hay miembros."
+msgstr "Aún no hay miembros."
 
 msgid "No permissions yet."
-msgstr "A?n no hay permisos."
+msgstr "Aún no hay permisos."
 
 msgid "Parent"
 msgstr "Padre"

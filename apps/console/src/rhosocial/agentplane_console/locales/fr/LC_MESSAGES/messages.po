@@ -153,7 +153,7 @@ msgid "Audit"
 msgstr "Audit"
 
 msgid "Entity"
-msgstr "Entit?"
+msgstr "Entité"
 
 msgid "Filter"
 msgstr "Filtrer"
@@ -168,7 +168,7 @@ msgid "Member"
 msgstr "Membre"
 
 msgid "No audit rows yet."
-msgstr "Aucune entr?e d'audit pour l'instant."
+msgstr "Aucune entrée d'audit pour l'instant."
 
 msgid "No groups yet."
 msgstr "Aucun groupe pour l'instant."

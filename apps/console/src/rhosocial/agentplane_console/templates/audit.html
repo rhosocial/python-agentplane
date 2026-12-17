@@ -24,7 +24,7 @@
       <td><time datetime="{{ row.at }}">{{ row.at }}</time></td>
       <td class="mono">{{ row.action }}</td>
       <td>{{ row.entity_type }} <span class="muted">{{ row.entity_id }}</span></td>
-      <td>{{ row.actor_user_id if row.actor_user_id is not none else "?" }}</td>
+      <td>{{ row.actor_user_id if row.actor_user_id is not none else "—" }}</td>
     </tr>
     {% endfor %}
   </tbody>

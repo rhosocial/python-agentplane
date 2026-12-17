@@ -135,58 +135,58 @@ msgid "No items."
 msgstr "暂无条目。"
 
 msgid "Action"
-msgstr "??"
+msgstr "动作"
 
 msgid "Actor"
-msgstr "???"
+msgstr "操作者"
 
 msgid "Add"
-msgstr "??"
+msgstr "添加"
 
 msgid "Add member"
-msgstr "????"
+msgstr "添加成员"
 
 msgid "At"
-msgstr "??"
+msgstr "时间"
 
 msgid "Audit"
-msgstr "??"
+msgstr "审计"
 
 msgid "Entity"
-msgstr "??"
+msgstr "实体"
 
 msgid "Filter"
-msgstr "??"
+msgstr "筛选"
 
 msgid "Group"
-msgstr "?"
+msgstr "组"
 
 msgid "Groups"
-msgstr "?"
+msgstr "组"
 
 msgid "Member"
-msgstr "??"
+msgstr "成员"
 
 msgid "No audit rows yet."
-msgstr "???????"
+msgstr "暂无审计记录。"
 
 msgid "No groups yet."
-msgstr "????"
+msgstr "暂无组。"
 
 msgid "No members yet."
-msgstr "?????"
+msgstr "暂无成员。"
 
 msgid "No permissions yet."
-msgstr "?????"
+msgstr "暂无权限。"
 
 msgid "Parent"
-msgstr "??"
+msgstr "上级"
 
 msgid "Permission"
-msgstr "??"
+msgstr "权限"
 
 msgid "Remove"
-msgstr "??"
+msgstr "移除"
 
 msgid "Resource"
-msgstr "??"
+msgstr "资源"

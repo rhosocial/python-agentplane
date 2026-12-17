@@ -17,7 +17,15 @@
       <td class="mono">#{{ user.id }}</td>
       <td>
         {% for identity in user.identities %}
-        <div>{{ identity.display_name or identity.subject }} <span class="muted">({{ identity.provider }})</span></div>
+        {% set account = accounts.get(identity.subject) %}
+        <div>
+          {{ identity.display_name or identity.subject }}
+          <span class="muted">({{ identity.provider }})</span>
+          {% if account %}
+          <span class="mono">{{ account.username }}</span>
+          {% if not account.enabled %}<span class="tag">{{ gettext("Disabled") }}</span>{% endif %}
+          {% endif %}
+        </div>
         {% else %}<span class="muted">—</span>{% endfor %}
       </td>
       <td>
@@ -33,7 +41,7 @@
           <button class="button" name="action" value="assign">{{ gettext("Assign") }}</button>
           <button class="button danger" name="action" value="revoke">{{ gettext("Revoke") }}</button>
         </form>
-        {% else %}<span class="muted">?</span>{% endif %}
+        {% else %}<span class="muted">—</span>{% endif %}
       </td>
     </tr>
     {% endfor %}
