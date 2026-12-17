@@ -224,6 +224,21 @@ def assert_no_bridges(package_root: Path) -> None:
             raise AssertionError(f"{path}: asyncio.run is only allowed in {allowed}")
 
 
+def assert_environment_is_quarantined(package_root: Path) -> None:
+    """Only the deploy adapters may read the process environment."""
+    allowed = package_root / "deploy"
+    for path in package_root.rglob("*.py"):
+        if allowed in path.parents or "guard" in path.parts:
+            continue
+        text = path.read_text(encoding="utf-8")
+        for token in ("os.environ", "os.getenv", "getenv("):
+            if token in text:
+                raise AssertionError(
+                    f"{path}: reads the environment ({token!r}); "
+                    "take the values as a provider instead"
+                )
+
+
 def assert_core_is_protocol_free(package_root: Path) -> None:
     """Neutral modules must not import protocol kernels."""
     neutral = [

@@ -1,18 +1,21 @@
 # src/rhosocial/agentplane/core/settings.py
 
-"""Environment variables -> dataclass, once per process.
+"""The settings provider interface, and mapping -> dataclass.
 
-Values are read once; every module goes through the app's settings object
-instead of reading ``os.environ`` itself. This is the neutral layer shared by
-both tracks (no I/O beyond dotenv/parse, no await).
+The library never reads the environment: a deployment supplies a
+``SettingsProvider`` (the console reads its system table, another process may
+read a file or the environment) and one pure function turns the provider's
+mapping into a settings dataclass. Entry points that do read the environment
+live in :mod:`rhosocial.agentplane.deploy`.
+
+This module is the neutral layer shared by both tracks: no I/O, no await.
 """
 
 from __future__ import annotations
 
-import os
+from collections.abc import Mapping
 from dataclasses import MISSING, fields, is_dataclass
-from pathlib import Path
-from typing import Any, TypeVar
+from typing import Any, Protocol, TypeVar
 
 from ..errors import ValidationError
 
@@ -20,25 +23,17 @@ _TSettings = TypeVar("_TSettings")
 _TRUTHY = frozenset({"1", "true", "yes", "on"})
 
 
-def load_dotenv(start: Path | None = None) -> None:
-    """Load the first ``.env`` found walking up from ``start`` (default CWD)."""
-    current = (start or Path.cwd()).resolve()
-    for candidate in (current, *current.parents):
-        env_file = candidate / ".env"
-        if env_file.is_file():
-            for raw_line in env_file.read_text(encoding="utf-8").splitlines():
-                line = raw_line.strip()
-                if not line or line.startswith("#") or "=" not in line:
-                    continue
-                key, _, value = line.partition("=")
-                key = key.strip()
-                value = value.strip().strip("'\"")
-                if key and key not in os.environ:
-                    os.environ.setdefault(key, value)
-            return
+class SettingsProvider(Protocol):
+    """A frozen source of configuration values, keyed by setting name."""
+
+    def values(self) -> Mapping[str, Any]:
+        """Every configured value; a missing key means "use the default"."""
+        ...
 
 
-def _coerce(raw: str, annotation: Any) -> Any:
+def _coerce(raw: Any, annotation: Any) -> Any:
+    if not isinstance(raw, str):
+        return raw
     if annotation in (bool, bool | None):
         return raw.strip().lower() in _TRUTHY
     if annotation in (int, int | None):
@@ -57,13 +52,20 @@ def _field_types(settings_cls: type) -> dict[str, Any]:
     return typing.get_type_hints(settings_cls, globalns=globalns)
 
 
-def settings_from_env(
+def settings_from_mapping(
     settings_cls: type[_TSettings],
-    prefix: str,
+    values: Mapping[str, Any],
     *,
     require: frozenset[str] | set[str] | None = None,
 ) -> _TSettings:
-    """Instantiate a dataclass from ``{PREFIX}_{FIELD_NAME}`` variables."""
+    """Instantiate a dataclass from field-name keyed values.
+
+    Keys are the dataclass fields themselves (``port``), not a deployment's
+    spelling of them (``APP_PORT``): each provider decides how its storage is
+    named, and the environment provider is the one that adds a prefix. String
+    values are coerced to the field's declared type; already-typed values (a
+    JSON number read from a table) pass through.
+    """
     if not is_dataclass(settings_cls):
         raise TypeError(f"{settings_cls!r} must be a dataclass")
 
@@ -71,20 +73,18 @@ def settings_from_env(
     missing: list[str] = []
     hints = _field_types(settings_cls)
     for field in fields(settings_cls):
-        name = f"{prefix}_{field.name.upper()}"
-        raw = os.environ.get(name, "").strip()
-        if not raw:
-            if field.default is not MISSING or field.default_factory is not MISSING:
-                if require and field.name in require:
-                    missing.append(name)
-                continue
-            missing.append(name)
+        raw = values.get(field.name)
+        if raw is None or raw == "":
+            if field.default is MISSING and field.default_factory is MISSING:
+                missing.append(field.name)
+            elif require and field.name in require:
+                missing.append(field.name)
             continue
         kwargs[field.name] = _coerce(raw, hints.get(field.name, str))
 
     if missing:
         raise ValidationError(
             "missing required settings: " + ", ".join(sorted(missing)),
-            details={"missing_variables": sorted(missing), "prefix": prefix},
+            details={"missing_variables": sorted(missing)},
         )
     return settings_cls(**kwargs)

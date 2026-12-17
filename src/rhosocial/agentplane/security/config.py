@@ -29,7 +29,6 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any
 
-from ..core.settings import settings_from_env
 from ..errors import ConfigurationError
 from .scopes import NO_SCOPE, ScopePolicy, ScopeSet
 
@@ -40,8 +39,8 @@ __all__ = [
     "PRM_PATH",
     "MCP_PATH",
     "HEALTH_PATH",
-    "from_env",
-    "oauth_settings_from_env",
+    "from_values",
+    "oauth_settings_from_values",
 ]
 
 #: RFC 9728 §3. Also the URL an MCP client fetches after a 401's
@@ -239,8 +238,9 @@ def _is_loopback(url: str) -> bool:
     return any(host in url for host in ("localhost", "127.0.0.1", "[::1]"))
 
 
-def from_env(
+def from_values(
     prefix: str,
+    values: Mapping[str, str],
     *,
     scopes: Any,
     tool_scopes: Mapping[str, str],
@@ -249,19 +249,19 @@ def from_env(
     jwks_uri: str | None = None,
     service_name: str | None = None,
 ) -> tuple[ServiceConfig, OAuthConfig]:
-    """Build both configurations from ``<PREFIX>_*`` environment variables.
+    """Build both configurations from ``<PREFIX>_*`` values.
 
-    The variable names are part of a deployment's contract, so they are read
-    here exactly as a service already publishes them: ``<PREFIX>_RESOURCE``
-    (required), ``<PREFIX>_ISSUER`` (required), ``<PREFIX>_JWKS_URI`` and
-    ``<PREFIX>_SERVICE_NAME`` (optional). A *URL* is not a secret, so
-    environment variables are appropriate here and nowhere else in this module.
+    The names are part of a deployment's contract, so they are read exactly as
+    a service already publishes them: ``<PREFIX>_RESOURCE`` (required),
+    ``<PREFIX>_ISSUER`` (required), ``<PREFIX>_JWKS_URI`` and
+    ``<PREFIX>_SERVICE_NAME`` (optional). *values* is any mapping -- the
+    environment is one provider, the console's system table another.
 
     Returned as a pair because the two are independent: a service with its own
     token table takes the :class:`ServiceConfig` and ignores the rest, which is
     the reason the pair exists.
     """
-    table = _EnvTable(prefix)
+    table = _ValueTable(prefix, values)
     return (
         ServiceConfig(
             scopes=scopes,
@@ -278,13 +278,12 @@ def from_env(
 
 @dataclass
 class OAuthSettings:
-    """The OAuth half as a dataclass, for ``settings_from_env``.
+    """The OAuth half as a dataclass, for ``settings_from_mapping``.
 
-    One field per ``<PREFIX>_<FIELD>`` variable, so a service that already
-    loads its settings with :func:`rhosocial.agentplane.settings_from_env` does
-    not need a second mechanism for the issuer. Empty strings mean "not set",
-    because ``settings_from_env`` coerces by annotation and a dataclass field
-    cannot be left unset once it has a default.
+    One field per ``<PREFIX>_<FIELD>`` value, so a service that already loads
+    its settings from a provider does not need a second mechanism for the
+    issuer. Empty strings mean "not set": the coercion reads a field with a
+    default as optional.
     """
 
     issuer: str = ""
@@ -296,30 +295,42 @@ class OAuthSettings:
     leeway_seconds: int = 300
 
 
-def oauth_settings_from_env(prefix: str) -> OAuthSettings:
-    """Load :class:`OAuthSettings` from ``<PREFIX>_*`` variables.
+def oauth_settings_from_values(prefix: str, values: Mapping[str, Any]) -> OAuthSettings:
+    """Load :class:`OAuthSettings` from ``<PREFIX>_*`` values.
 
-    Same variable names as :func:`from_env`, plus ``<PREFIX>_AUDIENCE``,
+    Same names as :func:`from_values`, plus ``<PREFIX>_AUDIENCE``,
     ``<PREFIX>_ALGORITHMS`` and ``<PREFIX>_LEEWAY_SECONDS``. The caller turns
     the result into an :class:`OAuthConfig`, which is where validation lives.
     """
-    return settings_from_env(OAuthSettings, prefix.rstrip("_").upper())
+    prefix = prefix.rstrip("_").upper()
+    table = _ValueTable(prefix, values)
+    return OAuthSettings(
+        issuer=table.get("ISSUER") or "",
+        jwks_uri=table.get("JWKS_URI") or "",
+        audience=table.get("AUDIENCE") or "",
+        resource=table.get("RESOURCE") or "",
+        service_name=table.get("SERVICE_NAME") or "",
+        algorithms=table.get("ALGORITHMS") or " ".join(OAuthConfig.DEFAULT_ALGORITHMS),
+        leeway_seconds=int(table.get("LEEWAY_SECONDS") or 300),
+    )
 
 
-class _EnvTable:
-    def __init__(self, prefix: str) -> None:
+class _ValueTable:
+    """``<PREFIX>_<KEY>`` lookups over one mapping (environment, file, table)."""
+
+    def __init__(self, prefix: str, values: Mapping[str, Any]) -> None:
         self._prefix = prefix.rstrip("_").upper()
+        self._values = values
 
     def get(self, key: str) -> str | None:
-        import os
-
-        return os.environ.get(f"{self._prefix}_{key}") or None
+        raw = self._values.get(f"{self._prefix}_{key}")
+        return None if raw is None or raw == "" else str(raw)
 
     def require(self, key: str) -> str:
         value = self.get(key)
         if not value:
             raise ConfigurationError(
-                f"{self._prefix}_{key} is required; set it in the environment or "
-                "pass it explicitly"
+                f"{self._prefix}_{key} is required; provide it in the settings "
+                "source or pass it explicitly"
             )
         return value

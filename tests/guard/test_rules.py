@@ -11,6 +11,7 @@ from rhosocial.agentplane.guard import (
     assert_action_signature,
     assert_action_specs,
     assert_core_is_protocol_free,
+    assert_environment_is_quarantined,
     assert_no_action_methods,
     assert_no_bridges,
     assert_no_mutable_instance_state,
@@ -34,6 +35,7 @@ def test_framework_architecture_is_clean() -> None:
     assert_track_isolation(PACKAGE)
     assert_no_bridges(PACKAGE)
     assert_core_is_protocol_free(PACKAGE)
+    assert_environment_is_quarantined(PACKAGE)
 
 
 def test_controllers_require_surface() -> None:
@@ -95,6 +97,23 @@ def test_bridge_is_rejected(tmp_path: Path) -> None:
     (package / "module.py").write_text("import asyncio\nasyncio.run(None)\n", encoding="utf-8")
     with pytest.raises(AssertionError):
         assert_no_bridges(package)
+
+
+def test_an_environment_read_outside_deploy_is_rejected(tmp_path: Path) -> None:
+    package = tmp_path / "pkg"
+    package.mkdir()
+    (package / "settings.py").write_text(
+        "import os\nPORT = os.environ.get('PORT')\n", encoding="utf-8"
+    )
+    with pytest.raises(AssertionError, match="environment"):
+        assert_environment_is_quarantined(package)
+
+    (package / "deploy").mkdir()
+    (package / "settings.py").unlink()
+    (package / "deploy" / "settings.py").write_text(
+        "import os\nPORT = os.environ.get('PORT')\n", encoding="utf-8"
+    )
+    assert_environment_is_quarantined(package)
 
 
 def test_protocol_import_in_core_is_rejected(tmp_path: Path) -> None:

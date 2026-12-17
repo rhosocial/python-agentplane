@@ -10,7 +10,6 @@ implementation; this module never runs one track's code inside the other.
 from __future__ import annotations
 
 import importlib
-import os
 import sys
 from collections.abc import Callable, Sequence
 from typing import Any
@@ -59,8 +58,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     )
     parser.add_argument(
         "--app",
-        default=os.environ.get(_APP_ENV),
-        help=f"'module:attribute' Application factory (default: ${_APP_ENV})",
+        default=None,
+        help="'module:attribute' Application factory",
     )
     parser.add_argument("--version", action="version", version=__version__)
     sub = parser.add_subparsers(dest="command", required=True)
@@ -83,7 +82,7 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     args = parser.parse_args(list(argv) if argv is not None else None)
     if not args.app:
-        parser.error(f"no --app given and ${_APP_ENV} is unset")
+        parser.error("no --app given")
 
     application = resolve_app(args.app)()
     if _track_of(application) == "sync":

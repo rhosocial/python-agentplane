@@ -25,8 +25,8 @@ from .config import (
     OAuthConfig,
     OAuthSettings,
     ServiceConfig,
-    from_env,
-    oauth_settings_from_env,
+    from_values,
+    oauth_settings_from_values,
 )
 from .credentials import CredentialSource, DiscoverySource
 from .identity import (
@@ -75,8 +75,8 @@ __all__ = [
     "ServiceConfig",
     "OAuthConfig",
     "OAuthSettings",
-    "from_env",
-    "oauth_settings_from_env",
+    "from_values",
+    "oauth_settings_from_values",
     "PRM_PATH",
     "MCP_PATH",
     "HEALTH_PATH",

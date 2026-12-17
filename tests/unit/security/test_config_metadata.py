@@ -19,13 +19,12 @@ from rhosocial.agentplane import (
     OAuthConfig,
     OAuthSettings,
     ServiceConfig,
-    from_env,
-    oauth_settings_from_env,
     protected_resource_metadata,
     protected_resource_metadata_url,
     resource_metadata_challenge,
     scope_challenge,
 )
+from rhosocial.agentplane.deploy.security import from_env, oauth_settings_from_env
 from tests.unit.conftest import ISSUER, JWKS_URI, RESOURCE
 
 

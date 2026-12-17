@@ -5,20 +5,20 @@ from rhosocial.agentplane.core.build import build_info
 from rhosocial.agentplane.shell.rest.probes import live_payload, ready_payload
 
 
-def test_build_info_reads_environment(monkeypatch) -> None:
-    monkeypatch.setenv("AP_BUILD_REVISION", "abcdef123456")
-    monkeypatch.setenv("AP_BUILD_NUMBER", "42")
-    monkeypatch.setenv("AP_BUILD_BUILT_AT", "2026-12-12T00:00:00Z")
-    info = build_info()
+def test_build_info_reads_values() -> None:
+    info = build_info(
+        {
+            "AP_BUILD_REVISION": "abcdef123456",
+            "AP_BUILD_NUMBER": "42",
+            "AP_BUILD_BUILT_AT": "2026-12-12T00:00:00Z",
+        }
+    )
     assert info.short_revision == "abcdef12"
     assert info.number == "42"
     assert info.as_dict()["built_at"] == "2026-12-12T00:00:00Z"
 
 
-def test_missing_build_stamp_is_null(monkeypatch) -> None:
-    monkeypatch.delenv("AP_BUILD_REVISION", raising=False)
-    monkeypatch.delenv("AP_BUILD_NUMBER", raising=False)
-    monkeypatch.delenv("AP_BUILD_BUILT_AT", raising=False)
+def test_missing_build_stamp_is_null() -> None:
     info = build_info()
     assert info.revision is None
     assert info.short_revision is None

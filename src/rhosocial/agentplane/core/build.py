@@ -1,17 +1,19 @@
 # src/rhosocial/agentplane/core/build.py
 
-"""Read the deployment build stamp from the environment.
+"""The deployment build stamp, as plain values.
 
 ``__version__`` is a source-tree constant, so two deployments of the same
-source answer identically. Image builds stamp three facts into the environment;
-this module reads them back for probes and status surfaces. Missing variables
-read as ``None`` -- "not stamped" is an answer, a fabricated one is not.
+source answer identically. Image builds stamp three facts into the
+environment; the deployment adapter reads them and hands the mapping here.
+Missing values read as ``None`` -- "not stamped" is an answer, a fabricated
+one is not.
 """
 
 from __future__ import annotations
 
-import os
+from collections.abc import Mapping
 from dataclasses import dataclass
+from typing import Any
 
 REVISION_ENV = "AP_BUILD_REVISION"
 NUMBER_ENV = "AP_BUILD_NUMBER"
@@ -23,6 +25,22 @@ class BuildInfo:
     revision: str | None
     number: str | None
     built_at: str | None
+
+    @classmethod
+    def from_mapping(cls, values: Mapping[str, Any] | None = None) -> BuildInfo:
+        """The stamp carried by *values* (field names or the ``AP_BUILD_*`` names)."""
+        values = values or {}
+        return cls(
+            revision=cls._read(values, "revision", REVISION_ENV),
+            number=cls._read(values, "number", NUMBER_ENV),
+            built_at=cls._read(values, "built_at", BUILT_AT_ENV),
+        )
+
+    @staticmethod
+    def _read(values: Mapping[str, Any], field: str, variable: str) -> str | None:
+        raw = values.get(field, values.get(variable))
+        text = "" if raw is None else str(raw).strip()
+        return text or None
 
     @property
     def short_revision(self) -> str | None:
@@ -37,9 +55,6 @@ class BuildInfo:
         }
 
 
-def build_info() -> BuildInfo:
-    return BuildInfo(
-        revision=os.environ.get(REVISION_ENV) or None,
-        number=os.environ.get(NUMBER_ENV) or None,
-        built_at=os.environ.get(BUILT_AT_ENV) or None,
-    )
+def build_info(values: Mapping[str, Any] | None = None) -> BuildInfo:
+    """The stamp for *values*; with no values, an unstamped deployment."""
+    return BuildInfo.from_mapping(values)

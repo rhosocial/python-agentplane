@@ -41,14 +41,10 @@ def test_pending_expires_with_its_link_window() -> None:
 
 def test_approval_expires_with_its_grant_window_not_the_link_window() -> None:
     assert (
-        derive_state(
-            STATE_APPROVED, now=NOW, link_expires_at=PAST, grant_expires_at=FUTURE
-        )
+        derive_state(STATE_APPROVED, now=NOW, link_expires_at=PAST, grant_expires_at=FUTURE)
         == STATE_APPROVED
     )
-    assert (
-        derive_state(STATE_APPROVED, now=NOW, grant_expires_at=PAST) == STATE_EXPIRED
-    )
+    assert derive_state(STATE_APPROVED, now=NOW, grant_expires_at=PAST) == STATE_EXPIRED
 
 
 @pytest.mark.parametrize(

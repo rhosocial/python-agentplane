@@ -8,7 +8,8 @@ from pathlib import Path
 import pytest
 
 from rhosocial.agentplane import ValidationError
-from rhosocial.agentplane.core.settings import load_dotenv, settings_from_env
+from rhosocial.agentplane.core.settings import SettingsProvider, settings_from_mapping
+from rhosocial.agentplane.deploy.settings import load_dotenv, settings_from_env
 
 
 @dataclass
@@ -29,6 +30,25 @@ def test_settings_from_env(monkeypatch) -> None:
     assert settings.port == 9000
     assert settings.debug is True
     assert settings.token == "secret"
+
+
+class _MappingProvider(SettingsProvider):
+    """The smallest provider: a fixed mapping."""
+
+    def __init__(self, values: dict) -> None:
+        self._values = values
+
+    def values(self) -> dict:
+        return self._values
+
+
+def test_settings_from_mapping_is_pure_and_typed() -> None:
+    settings = settings_from_mapping(
+        _Settings, _MappingProvider({"port": 9000, "debug": True}).values()
+    )
+    assert settings.port == 9000
+    assert settings.debug is True
+    assert settings.host == "localhost"
 
 
 def test_defaults_are_kept(monkeypatch) -> None:

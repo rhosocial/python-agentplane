@@ -44,7 +44,6 @@ from __future__ import annotations
 
 import logging
 import math
-import os
 from collections.abc import Awaitable, Callable
 from typing import Any
 
@@ -442,11 +441,10 @@ class BindSettings:
         workers: int | None = None,
         log_level: str | None = None,
     ) -> None:
-        self.host = host or os.environ.get("MCP_BIND_HOST") or DEFAULT_BIND_HOST
-        raw_port = port or os.environ.get("MCP_BIND_PORT") or DEFAULT_BIND_PORT
-        self.port = int(raw_port)
-        self.workers = int(workers or os.environ.get("MCP_WORKERS") or 1)
-        self.log_level = log_level or os.environ.get("MCP_LOG_LEVEL") or "INFO"
+        self.host = host or DEFAULT_BIND_HOST
+        self.port = int(port or DEFAULT_BIND_PORT)
+        self.workers = int(workers or 1)
+        self.log_level = log_level or "INFO"
 
     def __repr__(self) -> str:  # pragma: no cover - debugging aid
         return f"BindSettings({self.host!r}, {self.port}, workers={self.workers})"

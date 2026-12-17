@@ -33,7 +33,7 @@ from .actions import (
 )
 from .context import ActionContext, Outcome, outcome_from
 from .core.build import BuildInfo, build_info
-from .core.settings import load_dotenv, settings_from_env
+from .core.settings import SettingsProvider, settings_from_mapping
 from .core.storage.base import SchemaState, TablePrefix
 from .errors import (
     AgentplaneError,
@@ -65,8 +65,8 @@ from .security.config import (
     OAuthConfig,
     OAuthSettings,
     ServiceConfig,
-    from_env,
-    oauth_settings_from_env,
+    from_values,
+    oauth_settings_from_values,
 )
 from .security.credentials import CredentialSource, DiscoverySource
 from .security.csrf.base import CsrfConfig
@@ -249,8 +249,8 @@ __all__ = [
     "outcome_from",
     "BuildInfo",
     "build_info",
-    "load_dotenv",
-    "settings_from_env",
+    "SettingsProvider",
+    "settings_from_mapping",
     "SchemaState",
     "TablePrefix",
     "AgentplaneError",
@@ -306,8 +306,8 @@ __all__ = [
     "ServiceConfig",
     "OAuthConfig",
     "OAuthSettings",
-    "from_env",
-    "oauth_settings_from_env",
+    "from_values",
+    "oauth_settings_from_values",
     "PRM_PATH",
     "MCP_PATH",
     "HEALTH_PATH",

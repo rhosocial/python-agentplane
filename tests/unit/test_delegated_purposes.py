@@ -57,9 +57,7 @@ async def test_every_purpose_is_described_in_the_requested_language() -> None:
     store = AsyncInMemoryDelegatedLinkStore(usages=_entries())
     action = AsyncListDelegatedPurposes(store)
 
-    result = await action.run(
-        ActionContext(input=DelegatedPurposesInput(locale="zh_CN"))
-    )
+    result = await action.run(ActionContext(input=DelegatedPurposesInput(locale="zh_CN")))
 
     by_purpose = {entry["purpose"]: entry for entry in result["purposes"]}
     assert by_purpose["update_pat"]["reason_version"] == 4
@@ -77,9 +75,7 @@ async def test_one_purpose_can_be_asked_for_by_name() -> None:
     store = AsyncInMemoryDelegatedLinkStore(usages=_entries())
     action = AsyncListDelegatedPurposes(store)
 
-    result = await action.run(
-        ActionContext(input=DelegatedPurposesInput(purpose="update_pat"))
-    )
+    result = await action.run(ActionContext(input=DelegatedPurposesInput(purpose="update_pat")))
 
     assert [entry["purpose"] for entry in result["purposes"]] == ["update_pat"]
     assert result["purposes"][0]["reasons"][1]["description"]
@@ -90,9 +86,7 @@ async def test_an_unknown_purpose_is_not_silently_empty() -> None:
     action = AsyncListDelegatedPurposes(store)
 
     with pytest.raises(NotFound):
-        await action.run(
-            ActionContext(input=DelegatedPurposesInput(purpose="nope"))
-        )
+        await action.run(ActionContext(input=DelegatedPurposesInput(purpose="nope")))
 
 
 def test_the_sync_track_answers_the_same_way() -> None:
@@ -109,9 +103,7 @@ def test_the_sync_track_answers_the_same_way() -> None:
 
 
 def test_the_input_accepts_a_purpose_and_locale_only() -> None:
-    data = DelegatedPurposesInput.from_protocol_data(
-        {"purpose": "update_pat", "locale": "zh_CN"}
-    )
+    data = DelegatedPurposesInput.from_protocol_data({"purpose": "update_pat", "locale": "zh_CN"})
 
     assert data.purpose == "update_pat"
     assert data.locale == "zh_CN"
@@ -124,9 +116,7 @@ def test_a_multi_select_policy_reports_its_limit() -> None:
         max_selected=2,
         version=1,
     )
-    store = InMemoryDelegatedLinkStore(
-        usages=(UsageEntry(purpose="multi", reasons=policy),)
-    )
+    store = InMemoryDelegatedLinkStore(usages=(UsageEntry(purpose="multi", reasons=policy),))
 
     result = ListDelegatedPurposes(store).run(ActionContext(input=DelegatedPurposesInput()))
 

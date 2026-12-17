@@ -27,17 +27,15 @@ def test_resolve_app_rejects_unknown_module() -> None:
         resolve_app("no_such_module_xyz:factory")
 
 
-def test_main_requires_app(monkeypatch) -> None:
-    monkeypatch.delenv("AP_APP", raising=False)
+def test_main_requires_app() -> None:
     with pytest.raises(SystemExit):
         main(["routes"])
 
 
-def test_main_rejects_a_non_application(monkeypatch) -> None:
+def test_main_rejects_a_non_application() -> None:
     _install_module("ap_bad_app", factory=lambda: object())
-    monkeypatch.setenv("AP_APP", "ap_bad_app:factory")
     with pytest.raises(SystemExit) as caught:
-        main(["routes"])
+        main(["--app", "ap_bad_app:factory", "routes"])
     assert "expected Application or AsyncApplication" in str(caught.value)
 
 

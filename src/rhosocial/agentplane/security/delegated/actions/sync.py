@@ -48,9 +48,7 @@ class IssueDelegatedLink(Action):
         return {
             "uuid": link.uuid,
             "url": link.url,
-            "display_origin": (
-                f"{parts.scheme}://{parts.netloc}" if parts.netloc else ""
-            ),
+            "display_origin": (f"{parts.scheme}://{parts.netloc}" if parts.netloc else ""),
             "purpose_label": (usage.label or usage.purpose) if usage else data.purpose,
             "expires_at": link.expires_at.isoformat(),
         }
