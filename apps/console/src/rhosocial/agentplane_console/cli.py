@@ -28,6 +28,8 @@ class ConsoleCommand:
         parser = argparse.ArgumentParser(prog="agentplane-console")
         parser.add_argument("--host", default=None, help="bind address")
         parser.add_argument("--port", type=int, default=None, help="bind port")
+        parser.add_argument("--ssl-certfile", default="", help="full-chain PEM")
+        parser.add_argument("--ssl-keyfile", default="", help="private key PEM")
         args = parser.parse_args(argv)
         settings = ConsoleSettings.from_env()
         if args.host:
@@ -36,10 +38,22 @@ class ConsoleCommand:
             settings = dataclasses.replace(settings, port=args.port)
         from rhosocial.activerecord.backend.impl.postgres.async_support import run_coroutine
 
-        run_coroutine(self.serve(settings))
+        run_coroutine(
+            self.serve(
+                settings,
+                ssl_certfile=args.ssl_certfile or None,
+                ssl_keyfile=args.ssl_keyfile or None,
+            )
+        )
         return 0
 
-    async def serve(self, settings: ConsoleSettings) -> None:
+    async def serve(
+        self,
+        settings: ConsoleSettings,
+        *,
+        ssl_certfile: str | None = None,
+        ssl_keyfile: str | None = None,
+    ) -> None:
         import uvicorn
 
         backend = await self.connect(settings)
@@ -53,6 +67,8 @@ class ConsoleCommand:
                     host=settings.host,
                     port=settings.port,
                     log_level="info",
+                    ssl_certfile=ssl_certfile,
+                    ssl_keyfile=ssl_keyfile,
                 )
             )
             await server.serve()

@@ -34,6 +34,10 @@ class ConsoleSettings:
     #: How long a pulled manifest is reused, in seconds.
     cache_seconds: int = 60
 
+    #: Where the console listens.
+    host: str = "127.0.0.1"
+    port: int = 8090
+
     #: The identity database, shared with the user app (unified domain).
     db_host: str = "localhost"
     db_port: int = 5432
@@ -55,6 +59,8 @@ class ConsoleSettings:
             admin_role=os.getenv("CONSOLE_ADMIN_ROLE", "console-admin"),
             apps=cls._urls(os.getenv("CONSOLE_APPS", "")),
             cache_seconds=int(os.getenv("CONSOLE_APP_CACHE_SECONDS", "60")),
+            host=os.getenv("CONSOLE_HOST", "127.0.0.1"),
+            port=int(os.getenv("CONSOLE_PORT", "8090")),
             db_host=os.getenv("CONSOLE_DB_HOST", os.getenv("USER_DB_HOST", "localhost")),
             db_port=int(os.getenv("CONSOLE_DB_PORT", os.getenv("USER_DB_PORT", "5432"))),
             db_user=os.getenv("CONSOLE_DB_USER", os.getenv("USER_DB_USER", "root")),
