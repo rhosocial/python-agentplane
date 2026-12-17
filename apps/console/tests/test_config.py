@@ -20,6 +20,7 @@ from cryptography.fernet import Fernet
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
+from pydantic_settings import BaseSettings, SettingsConfigDict  # noqa: E402
 from rhosocial.activerecord.backend.impl.sqlite.backend import (  # noqa: E402
     AsyncSQLiteBackend,
 )
@@ -30,6 +31,7 @@ from rhosocial.agentplane_console.cli import ConsoleCommand  # noqa: E402
 from rhosocial.agentplane_console.config import (  # noqa: E402
     AsyncSystemSetting,
     ConfigStore,
+    ProviderSettingsSource,
     SecretCodec,
     SecretUnavailableError,
 )
@@ -75,7 +77,7 @@ async def test_a_value_round_trips_with_its_declared_type(backend: Any) -> None:
     changed = await store.update({"port": "8091", "apps": ["https://a.example"]})
 
     assert changed == 2
-    values = await store.values()
+    values = await store.load()
     assert values["port"] == 8091
     assert values["apps"] == ("https://a.example",)
 
@@ -142,7 +144,7 @@ async def test_removing_a_key_deletes_it_and_leaves_the_others(backend: Any) -> 
     removed = await store.remove(["port", "port", "missing"])
 
     assert removed == 1
-    assert sorted(await store.values()) == ["host"]
+    assert sorted(await store.load()) == ["host"]
 
 
 async def test_every_write_is_audited(backend: Any) -> None:
@@ -177,8 +179,8 @@ async def test_the_namespace_separates_deployments_on_one_database(backend: Any)
 
     await other.update({"port": 8092})
 
-    assert (await ConfigStore(backend, namespace="console").values())["port"] == 8091
-    assert (await other.values())["port"] == 8092
+    assert (await ConfigStore(backend, namespace="console").load())["port"] == 8091
+    assert (await other.load())["port"] == 8092
 
 
 def test_the_command_line_parses_a_batch() -> None:
@@ -206,3 +208,24 @@ def test_a_pair_that_is_not_key_value_is_refused() -> None:
 def test_config_requires_an_action() -> None:
     with pytest.raises(SystemExit):
         ConsoleCommand().parser().parse_args(["config"])
+
+
+class _Deployment(BaseSettings):
+    """A tiny pydantic-settings model standing in for a deployment's settings."""
+
+    model_config = SettingsConfigDict(extra="forbid")
+
+    port: int = 8090
+    login_url: str = ""
+
+
+async def test_the_pydantic_source_reads_the_table(backend: Any) -> None:
+    store = ConfigStore(backend)
+    await store.update({"port": 8091, "login_url": "https://x/auth"})
+
+    await store.load()
+    source = ProviderSettingsSource(_Deployment, store)
+
+    assert source() == {"port": 8091, "login_url": "https://x/auth"}
+    assert source.get_field_value(None, "port") == (8091, "port", False)
+    assert _Deployment(**source()).port == 8091

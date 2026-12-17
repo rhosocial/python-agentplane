@@ -34,6 +34,7 @@ from typing import Annotated, Any, ClassVar
 from cryptography.fernet import Fernet, InvalidToken, MultiFernet
 from pydantic import TypeAdapter
 from pydantic import ValidationError as PydanticValidationError
+from pydantic_settings import BaseSettings, PydanticBaseSettingsSource
 from rhosocial.activerecord.backend.expression import ColumnUniqueConstraint
 from rhosocial.activerecord.backend.expression.types import (
     IntegerType,
@@ -186,6 +187,7 @@ class ConfigStore:
         self._backend = backend
         self._namespace = namespace
         self._codec = codec
+        self._loaded: dict[str, Any] = {}
         self._lock = asyncio.Lock()
 
     # --- schema ------------------------------------------------------------
@@ -226,9 +228,18 @@ class ConfigStore:
             )
             return tuple(self._entry(row) for row in sorted(rows, key=lambda row: row.key))
 
-    async def values(self) -> dict[str, Any]:
-        """Every value of this namespace as a plain mapping."""
-        return {entry.key: entry.value for entry in await self.entries()}
+    async def load(self) -> dict[str, Any]:
+        """Read the table once and cache it; returns what was cached."""
+        self._loaded = {entry.key: entry.value for entry in await self.entries()}
+        return dict(self._loaded)
+
+    def values(self) -> Mapping[str, Any]:
+        """The values loaded last (empty before the first :meth:`load`).
+
+        This is the synchronous half of ``SettingsProvider``: loading is async,
+        reading is not, so a pydantic-settings source can consume it.
+        """
+        return dict(self._loaded)
 
     async def view(self, keys: Iterable[str] | None = None) -> tuple[ConfigEntry, ...]:
         """The entries named by *keys* (all when ``None`` or empty)."""
@@ -242,7 +253,7 @@ class ConfigStore:
 
     async def overridden(self, settings: ConsoleSettings) -> ConsoleSettings:
         """*settings* with every stored value applied on top."""
-        values = await self.values()
+        values = await self.load()
         known = {name: value for name, value in values.items() if name in self.known()}
         return replace(settings, **known)
 
@@ -432,11 +443,37 @@ class ConfigStore:
         return str(value)
 
 
+class ProviderSettingsSource(PydanticBaseSettingsSource):
+    """Any :class:`SettingsProvider` as one pydantic-settings source.
+
+    A deployment makes it the settings class's only dynamic source::
+
+        @classmethod
+        def settings_customise_sources(cls, settings_cls, init, env, dotenv, secrets):
+            return (init, ProviderSettingsSource(settings_cls, store), secrets)
+
+    The environment sources are deliberately absent from that tuple: on a
+    deployment the environment is bootstrap, and the table is the settings.
+    """
+
+    def __init__(self, settings_cls: type[BaseSettings], provider: Any) -> None:
+        super().__init__(settings_cls)
+        self._provider = provider
+
+    def get_field_value(self, field: Any, field_name: str) -> tuple[Any, str, bool]:
+        value = self._provider.values().get(field_name)
+        return value, field_name, False
+
+    def __call__(self) -> dict[str, Any]:
+        return dict(self._provider.values())
+
+
 __all__ = [
     "ConfigEntry",
     "ConfigStore",
     "SecretCodec",
     "SecretUnavailableError",
+    "ProviderSettingsSource",
     "SystemSetting",
     "AsyncSystemSetting",
 ]
