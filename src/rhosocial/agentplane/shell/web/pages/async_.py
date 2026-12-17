@@ -25,15 +25,24 @@ from ....security.csrf.base import CsrfConfig, check, cookie_header
 from ....security.delegated.base import (
     DECISION_APPROVE,
     ERROR_MESSAGE_LIMIT,
+    MODE_SESSION_WINDOW,
     RESULT_DECISION,
     RESULT_NONE,
     STATE_APPROVED,
     STATE_DENIED,
     STATE_PENDING,
+    USE_COMPLETED,
+    USE_EXHAUSTED,
+    USE_EXPIRED,
+    USE_FAILED,
+    USE_REVOKED,
+    USE_SUBJECT_MISMATCH,
     AsyncLinkForwarder,
     Delegation,
     LinkStatus,
+    UseClaim,
     map_params,
+    params_digest,
 )
 from ....security.delegated.store.async_ import AsyncDelegatedLinkStore
 from ...rest.errors import status_for
@@ -81,6 +90,13 @@ class AsyncDelegatedPages:
         delegation = await self.store.check(token)
         if delegation is None:
             return self._invalid(locale)
+        if delegation.usage is not None and delegation.usage.mode == MODE_SESSION_WINDOW:
+            return self._window_view(
+                token,
+                delegation,
+                csrf_cookie=csrf_cookie,
+                locale=locale,
+            )
         csrf_token = csrf_cookie or self.csrf.issue()
         headers = {} if csrf_cookie else {"Set-Cookie": cookie_header(self.csrf, csrf_token)}
         reasons = delegation.reasons
@@ -96,6 +112,37 @@ class AsyncDelegatedPages:
             csrf_field=self.csrf.form_field,
             csrf_token=csrf_token,
             locale=locale,
+        )
+
+    def _window_view(
+        self,
+        token: str,
+        delegation: Delegation,
+        *,
+        csrf_cookie: str | None,
+        locale: str,
+    ) -> Page:
+        """The reusable page: no approve/deny, a form that stays usable."""
+        environment = self._environment_for(locale)
+        csrf_token = csrf_cookie or self.csrf.issue()
+        headers = {} if csrf_cookie else {"Set-Cookie": cookie_header(self.csrf, csrf_token)}
+        remaining = (
+            None if delegation.max_uses is None else max(0, delegation.max_uses - delegation.uses)
+        )
+        return render_page(
+            environment,
+            "delegated_window.html",
+            headers=headers,
+            purpose=delegation.purpose,
+            expires_at=_expiry(delegation),
+            fields=dict(delegation.fields),
+            form_path=f"{self.url_prefix}/{token}",
+            csrf_field=self.csrf.form_field,
+            csrf_token=csrf_token,
+            locale=locale,
+            remaining=remaining,
+            uses=delegation.uses,
+            max_uses=delegation.max_uses,
         )
 
     # --- POST: decide ------------------------------------------------------
@@ -126,6 +173,16 @@ class AsyncDelegatedPages:
         if snapshot is None:
             return self._invalid(locale, json_mode=json_mode)
         status, usage = snapshot
+        if usage is not None and usage.mode == MODE_SESSION_WINDOW:
+            return await self._use_window(
+                token,
+                usage=usage,
+                form=form,
+                context=context,
+                environment=environment,
+                locale=locale,
+                json_mode=json_mode,
+            )
         if status.state == STATE_PENDING:
             delegation = await self.store.check(token, subject=_subject(context))
             if delegation is None or delegation.usage is None:
@@ -303,6 +360,174 @@ class AsyncDelegatedPages:
         )
 
     # --- internals ---------------------------------------------------------
+
+    async def _use_window(
+        self,
+        token: str,
+        *,
+        usage: Any,
+        form: Mapping[str, str],
+        context: ActionContext,
+        environment: Any,
+        locale: str,
+        json_mode: bool,
+    ) -> Page:
+        """Run one use of a session-window link, then leave the page usable."""
+        delegation = await self.store.check(token, subject=_subject(context))
+        if delegation is None:
+            return self._invalid(locale, json_mode=json_mode)
+        params = map_params(usage, delegation, context)
+        claim = await self.store.claim_use(
+            token,
+            subject=_subject(context) or "",
+            action=str(usage.target),
+            params_digest=params_digest(params),
+        )
+        if not claim.allowed:
+            return self._window_refusal(
+                token,
+                delegation,
+                claim,
+                environment,
+                locale,
+                json_mode,
+                csrf_token=str(form.get(self.csrf.form_field) or ""),
+            )
+        try:
+            result = await self.forwarder.forward(str(usage.target), context, params)
+        except AgentplaneError as exc:
+            await self.store.record_use(
+                token,
+                claim.use_id or 0,
+                state=USE_FAILED,
+                error_code=str(exc.code),
+                error_message=str(exc)[:ERROR_MESSAGE_LIMIT],
+            )
+            return self._window_page(
+                token,
+                delegation,
+                environment,
+                state="failed",
+                message=str(exc),
+                error_code=str(exc.code),
+                result=None,
+                remaining=claim.remaining,
+                locale=locale,
+                json_mode=json_mode,
+                http_status=status_for(exc),
+                csrf_token=str(form.get(self.csrf.form_field) or ""),
+            )
+        await self.store.record_use(token, claim.use_id or 0, state=USE_COMPLETED)
+        return self._window_page(
+            token,
+            delegation,
+            environment,
+            state="completed",
+            message="",
+            error_code=None,
+            result=result,
+            remaining=claim.remaining,
+            locale=locale,
+            json_mode=json_mode,
+            http_status=200,
+            csrf_token=str(form.get(self.csrf.form_field) or ""),
+        )
+
+    def _window_refusal(
+        self,
+        token: str,
+        delegation: Delegation,
+        claim: UseClaim,
+        environment: Any,
+        locale: str,
+        json_mode: bool,
+        *,
+        csrf_token: str,
+    ) -> Page:
+        mapping = {
+            USE_EXPIRED: ("expired", 410, "delegation.expired", "This link has expired."),
+            USE_REVOKED: ("expired", 410, "delegation.revoked", "This link was revoked."),
+            USE_EXHAUSTED: (
+                "failed",
+                409,
+                "delegation.exhausted",
+                "This link has no uses left.",
+            ),
+            USE_SUBJECT_MISMATCH: (
+                "invalid",
+                403,
+                "delegation.subject_mismatch",
+                "This link belongs to someone else.",
+            ),
+        }
+        state, status, code, message = mapping.get(
+            claim.reason,
+            ("invalid", 410, "delegation.invalid", "This link is invalid or has expired."),
+        )
+        return self._window_page(
+            token,
+            delegation,
+            environment,
+            state=state,
+            message=message,
+            error_code=code,
+            result=None,
+            remaining=claim.remaining,
+            locale=locale,
+            json_mode=json_mode,
+            http_status=status,
+            csrf_token=csrf_token,
+        )
+
+    def _window_page(
+        self,
+        token: str,
+        delegation: Delegation,
+        environment: Any,
+        *,
+        state: str,
+        message: str,
+        error_code: str | None,
+        result: Any,
+        remaining: int | None,
+        locale: str,
+        json_mode: bool,
+        http_status: int,
+        csrf_token: str,
+    ) -> Page:
+        note = None if remaining is None else f"{remaining} uses left"
+        if json_mode:
+            return json_page(
+                contract.submission_payload(
+                    state=state,
+                    purpose=delegation.purpose,
+                    error_code=error_code,
+                    error_message=message or None,
+                    result=result,
+                    note=note,
+                ),
+                status=http_status,
+            )
+        return render_page(
+            environment,
+            "delegated_window.html",
+            status=http_status,
+            purpose=delegation.purpose,
+            expires_at=_expiry(delegation),
+            fields=dict(delegation.fields),
+            form_path=f"{self.url_prefix}/{token}",
+            csrf_field=self.csrf.form_field,
+            csrf_token=csrf_token,
+            locale=locale,
+            state=state,
+            message=message,
+            error_code=error_code,
+            result=result,
+            remaining=remaining,
+            uses=delegation.uses,
+            max_uses=delegation.max_uses,
+            note=note,
+        )
 
     async def _execute(
         self,

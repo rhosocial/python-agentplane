@@ -691,6 +691,8 @@ def _build(token: str, rec: Mapping[str, Any], entry: UsageEntry) -> Delegation:
         subject=rec.get("subject"),
         usage=entry,
         expires_at=rec.get("expires_at"),
+        uses=int(rec.get("uses", 0)),
+        max_uses=rec.get("max_uses"),
         reasons=rec.get("reasons"),
         state=str(rec.get("state") or STATE_PENDING),
         requester=rec.get("requester"),

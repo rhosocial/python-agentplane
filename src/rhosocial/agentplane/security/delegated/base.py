@@ -396,6 +396,9 @@ class Delegation:
     result_mode: str = RESULT_NONE
     executions: int = 0
     max_executions: int = DEFAULT_MAX_EXECUTIONS
+    #: session_window: uses consumed and the window's budget (None = unlimited).
+    uses: int = 0
+    max_uses: int | None = None
     decided_at: datetime | None = None
     decided_subject: str | None = None
     #: Digest of the parameters the approval covers.
