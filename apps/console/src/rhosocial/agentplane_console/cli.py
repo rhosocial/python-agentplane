@@ -12,13 +12,10 @@ from __future__ import annotations
 
 import argparse
 import dataclasses
-import re
 from typing import Any
 
 from .fastapi import FastApiConsole
 from .settings import ConsoleSettings
-
-_SCHEMA = re.compile(r"^[a-z_][a-z0-9_]*$")
 
 
 class ConsoleCommand:
@@ -76,17 +73,16 @@ class ConsoleCommand:
             await backend.disconnect()
 
     async def connect(self, settings: ConsoleSettings) -> Any:
-        """Open the shared identity database and make sure its schema exists."""
+        """Open the shared identity database the identity application created."""
         from rhosocial.activerecord.backend.impl.postgres.backend import (
             AsyncPostgresBackend,
         )
         from rhosocial.activerecord.backend.impl.postgres.config import (
             PostgresConnectionConfig,
         )
-        from rhosocial.user.schema import create_all_async
 
-        # Importing the org service also registers the audit model as a DDL
-        # source; without it a fresh database would have no audit_log table.
+        # Importing the org service registers its models (including the audit
+        # row) for the binding the service does per call.
         from .org import UserDirectory  # noqa: F401
 
         config = PostgresConnectionConfig(
@@ -101,10 +97,9 @@ class ConsoleCommand:
         backend = AsyncPostgresBackend(connection_config=config)
         await backend.connect()
         await backend.introspect_and_adapt()
-        statement = self.schema_statement(settings.db_schema)
-        if statement:
-            await backend.execute(statement)
-        await create_all_async(backend)
+        # The identity schema is initialized by the identity application
+        # (``rar-user init``); a management console reads it, and creating the
+        # tables twice is not idempotent.
         return backend
 
     @staticmethod
@@ -114,16 +109,6 @@ class ConsoleCommand:
         if settings.db_schema and settings.db_schema != "public":
             options["search_path"] = f"{settings.db_schema},public"
         return options
-
-    @staticmethod
-    def schema_statement(schema: str) -> str | None:
-        """``CREATE SCHEMA`` for a validated identifier, or ``None`` for public."""
-        name = str(schema or "").strip()
-        if not name or name == "public":
-            return None
-        if not _SCHEMA.match(name):
-            raise ValueError(f"not a schema identifier: {name!r}")
-        return f'CREATE SCHEMA IF NOT EXISTS "{name}"'
 
 
 def main(argv: list[str] | None = None) -> int:

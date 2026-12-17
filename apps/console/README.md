@@ -28,9 +28,24 @@ Configuration (`CONSOLE_*`):
 | `CONSOLE_ADMIN_ROLE` | `console-admin` | a realm role that does the same |
 | `CONSOLE_APPS` | empty | comma-separated base URLs of applications |
 | `CONSOLE_APP_CACHE_SECONDS` | `60` | how long a pulled manifest is reused |
+| `CONSOLE_KEYCLOAK_CLIENT_ID` | empty | the admin service account; empty disables account administration |
+| `CONSOLE_KEYCLOAK_CLIENT_SECRET` | empty | its secret |
+| `CONSOLE_KEYCLOAK_REALM` | from the issuer | the realm whose accounts are administered |
+| `CONSOLE_KEYCLOAK_URL` | from the issuer | the Keycloak root |
+| `CONSOLE_AUDIT_FALLBACK` | empty | JSONL file for audit rows the database refuses |
 | `CONSOLE_DB_*` | `USER_DB_*` | the shared identity database |
 
-Two pieces live in Keycloak, not here: the user app's client needs an **audience
-mapper** for `console` (its access token is what this service verifies), and an
-administrator needs the realm role named by `CONSOLE_ADMIN_ROLE` (or a token
-carrying `CONSOLE_ADMIN_SCOPE`).
+The identity schema is the identity application's: `rar-user init` creates it,
+and the console only reads it. Starting the console against an empty database
+fails rather than creating a second copy of the tables.
+
+Three pieces live in Keycloak, not here:
+
+1. the user app's client needs an **audience mapper** for `console` (its access
+   token is what this service verifies);
+2. an administrator needs the realm role named by `CONSOLE_ADMIN_ROLE` (or a
+   token carrying `CONSOLE_ADMIN_SCOPE`);
+3. the console's service account needs `manage-users`, `view-users`,
+   `query-users`, `view-realm` and `query-groups` from `realm-management`, **and
+   the `kc-admin-api` client scope**. Keycloak 26.8 answers `401` on every admin
+   call without that scope, even when the roles are present.
