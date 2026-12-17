@@ -180,6 +180,7 @@ services:
       USER_SESSION_COOKIE: RHOSOCIAL_SESSION
       USER_ACCESS_COOKIE: RHOSOCIAL_ACCESS
       USER_SESSION_SECURE: ${USER_SESSION_SECURE:-true}
+      USER_COOKIE_DOMAIN: ${USER_COOKIE_DOMAIN:-}
       USER_PUBLIC_URL: ${PUBLIC_SCHEME:-https}://${APP_DOMAIN:?set APP_DOMAIN in .env}
       # Development shortcut only; empty means "browser login via Keycloak".
       USER_STATIC_BEARER: ${AGENTPLANE_STATIC_BEARER:-}

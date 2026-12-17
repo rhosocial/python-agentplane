@@ -94,6 +94,25 @@ handed out exactly once. The only navigation the page performs is the step-up
 URL the server asks for with `redirect`; `ReauthenticationRequired` remains a
 303 for the HTML path and a 403 + `redirect` for the JSON path.
 
+### Applications in this repository
+
+The framework is what is published; the applications that use it ship beside
+it, each as its own in-repo distribution (not on an index).
+
+| Path | Distribution | What it is |
+|---|---|---|
+| `apps/console/` | `rhosocial-agentplane-console` | the management console: organisation, access, application catalogue, audit; web pages plus `/api/v1` |
+| `examples/service_desk/` | (example) | the reference application: one expense workflow through REST, Web, MCP and CLI |
+| `deploy/keycloak/`, `deploy/stack/` | (configuration) | the Keycloak baseline and the single-tenant identity stack |
+| `deploy/profiles/` | (configuration) | `unified` and `independent` deployment profiles of console + identity stack |
+
+The console reads the identity database that the python-user application
+initialises, pulls each domain application's `/.well-known/agent-app.json`, and
+renders its widget declarations. Its pages are framework-neutral
+(`pages.py`) with the FastAPI adapter beside them (`fastapi.py`), so another
+web framework only adds another adapter module. `apps/console/README.md`
+documents the configuration, the permission names and the REST surface.
+
 ## License
 
 Apache-2.0

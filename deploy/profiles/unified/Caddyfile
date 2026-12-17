@@ -1,0 +1,113 @@
+# deploy/stack/Caddyfile
+#
+# TLS termination and automatic HTTPS for the identity stack. Caddy is the
+# only public listener; every upstream is a compose service on the internal
+# network.
+#
+# Environment (set by docker-compose.yml from .env):
+#   APP_DOMAIN   python-user app        -> user-app:8000
+#                                       -> tracker-web:8002 (/auth/delegated, /admin)
+#   AUTH_DOMAIN  Keycloak issuer       -> keycloak:8080
+#   API_DOMAIN   github-actions-tracker -> tracker-rest:8000
+#                                       -> tracker-webhook:18080 (/webhooks)
+#                                       -> tracker-mcp:8001 (/mcp, metadata)
+#   ACME_EMAIL   ACME account address
+#
+# AUTH_DOMAIN is permanent. Keycloak publishes
+# https://<AUTH_DOMAIN>/realms/rhosocial as the issuer, and every token carries
+# it. Renaming the host invalidates all issued tokens.
+{
+	email {$ACME_EMAIL}
+	# While testing DNS or firewall changes, use the staging CA to avoid the
+	# production rate limits, then remove the line and restart Caddy:
+	# acme_ca https://acme-staging-v02.api.letsencrypt.org/directory
+}
+
+# ---------------------------------------------------------------------------
+# Issuer: Keycloak
+# ---------------------------------------------------------------------------
+{$AUTH_DOMAIN} {
+	reverse_proxy keycloak:8080
+}
+
+# ---------------------------------------------------------------------------
+# python-user application
+# ---------------------------------------------------------------------------
+{$APP_DOMAIN} {
+	# The delegated confirmation and the admin console live on the *same host*
+	# as the user-facing app: the session cookie is host-scoped, so putting
+	# them on API_DOMAIN would leave the tracker unable to read it.
+	handle /auth/delegated* {
+		reverse_proxy tracker-web:8002
+	}
+	handle /admin* {
+		reverse_proxy tracker-web:8002
+	}
+
+	reverse_proxy user-app:8000
+}
+
+# ---------------------------------------------------------------------------
+# github-actions-tracker
+# ---------------------------------------------------------------------------
+{$API_DOMAIN} {
+	# GitHub delivers webhooks here. The HMAC covers the raw body, so the
+	# proxy must not rewrite or re-encode it; Caddy streams it untouched.
+	handle /webhooks/* {
+		reverse_proxy tracker-webhook:18080
+	}
+
+	# Browser pages: the one-time delegated confirmation and the admin
+	# console live on APP_DOMAIN (see that site block), not here: the session
+	# cookie is host-scoped.
+
+	# MCP listener. The metadata document that starts OAuth discovery lives
+	# under the same host, so it must reach the same upstream as /mcp.
+	handle /mcp* {
+		reverse_proxy tracker-mcp:8001
+	}
+	handle /.well-known/oauth-protected-resource* {
+		reverse_proxy tracker-mcp:8001
+	}
+
+	# REST.
+	handle {
+		reverse_proxy tracker-rest:8000
+	}
+}
+
+# ---------------------------------------------------------------------------
+# agentplane console (profile addition)
+# ---------------------------------------------------------------------------
+{$CONSOLE_DOMAIN} {
+	reverse_proxy console:8090
+}
+
+# ---------------------------------------------------------------------------
+# Local runs, no TLS (commented)
+# ---------------------------------------------------------------------------
+# For a laptop run, comment out the three site blocks above and uncomment
+# these. No ACME, no public DNS, no certificate warnings -- and no automatic
+# HTTPS, since these are explicit http:// addresses.
+#
+# For a working browser login in this mode, add an override file that sets
+#   services.keycloak.environment.KC_HOSTNAME: http://<local-host>:8082
+# and point the realm's user_app redirect URIs at
+# http://<local-host>:8081. The production issuer in .env stays
+# untouched.
+#
+# http://<local-host>:8081 {
+# 	reverse_proxy user-app:8000
+# }
+# http://<local-host>:8082 {
+# 	reverse_proxy keycloak:8080
+# }
+# http://<local-host>:8083 {
+# 	reverse_proxy tracker-rest:8000
+# }
+# http://<local-host>:8085 {
+# 	reverse_proxy tracker-web:8002
+# }
+# http://<local-host>:8086 {
+# 	reverse_proxy tracker-mcp:8001
+# }

@@ -1,0 +1,79 @@
+# deploy/profiles/independent/docker-compose.yml
+#
+# The independent profile: the console reads the control-plane `user`
+# database, while the business application keeps its own database and projects
+# the directory into it. The projection runs in a sidecar built from the user
+# application image (`rar-user directory init|sync`).
+#
+#   docker compose -f deploy/stack/docker-compose.yml \
+#                  -f deploy/profiles/unified/docker-compose.yml \
+#                  -f deploy/profiles/independent/docker-compose.yml up -d
+#
+# The unified override is passed alongside this one, so this file only adds the
+# two sidecars and their state volume.
+
+services:
+  # One-shot: create the projection tables in the business database. The record
+  # store lives on a volume so a restart is a no-op rather than a re-run.
+  directory-init:
+    image: ${USER_APP_IMAGE:-rhosocial/user-app:local}
+    container_name: rhosocial-identity-directory-init
+    command:
+      - rar-user
+      - directory
+      - init
+      - --record-store
+      - /state/directory-migrations.json
+    environment:
+      USER_DB_HOST: postgres
+      USER_DB_PORT: "5432"
+      USER_DB_USER: ghat
+      USER_DB_PASSWORD: ${GHAT_DB_PASSWORD:?set GHAT_DB_PASSWORD in .env}
+      USER_DB_NAME: ghat
+      USER_DB_SSLMODE: disable
+    volumes:
+      - directory-state:/state
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks:
+      - backend
+
+  # The projector: pull the control plane's snapshot, apply it to the business
+  # database's projection tables, sleep, repeat. A failed pull leaves the last
+  # good projection in place and retries.
+  directory-sync:
+    image: ${USER_APP_IMAGE:-rhosocial/user-app:local}
+    container_name: rhosocial-identity-directory-sync
+    restart: unless-stopped
+    command:
+      - /bin/sh
+      - -c
+      - |
+        while true; do
+          rar-user directory sync \
+            --url "$${USER_DIRECTORY_URL}" \
+            --token "$${USER_DIRECTORY_TOKEN}" \
+            || echo "directory sync failed; keeping the last projection"
+          sleep "$${DIRECTORY_SYNC_SECONDS:-60}"
+        done
+    environment:
+      USER_DB_HOST: postgres
+      USER_DB_PORT: "5432"
+      USER_DB_USER: ghat
+      USER_DB_PASSWORD: ${GHAT_DB_PASSWORD:?set GHAT_DB_PASSWORD in .env}
+      USER_DB_NAME: ghat
+      USER_DB_SSLMODE: disable
+      USER_DIRECTORY_URL: http://console:8090
+      USER_DIRECTORY_TOKEN: ${CONSOLE_DIRECTORY_TOKEN:?set CONSOLE_DIRECTORY_TOKEN in .env}
+      DIRECTORY_SYNC_SECONDS: ${DIRECTORY_SYNC_SECONDS:-60}
+    depends_on:
+      directory-init:
+        condition: service_completed_successfully
+      console:
+        condition: service_started
+    networks:
+      - backend
+
+volumes:
+  directory-state:

@@ -45,6 +45,10 @@ class ConsoleSettings:
     kc_realm: str = ""
     kc_base_url: str = ""
 
+    #: A static service token for the directory snapshot, for deployments whose
+    #: business app cannot run the OIDC flow. Empty means JWT-only.
+    directory_token: str = ""
+
     #: Where an audit row goes when the database refuses it (append-only JSONL).
     audit_fallback: str = ""
 
@@ -73,6 +77,7 @@ class ConsoleSettings:
             kc_realm=os.getenv("CONSOLE_KEYCLOAK_REALM", ""),
             kc_base_url=os.getenv("CONSOLE_KEYCLOAK_URL", ""),
             audit_fallback=os.getenv("CONSOLE_AUDIT_FALLBACK", ""),
+            directory_token=os.getenv("CONSOLE_DIRECTORY_TOKEN", ""),
             cache_seconds=int(os.getenv("CONSOLE_APP_CACHE_SECONDS", "60")),
             host=os.getenv("CONSOLE_HOST", "127.0.0.1"),
             port=int(os.getenv("CONSOLE_PORT", "8090")),

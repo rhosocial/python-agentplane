@@ -265,3 +265,41 @@ def test_full_asks_for_the_snapshot_from_the_beginning() -> None:
 
     assert response.status_code == 200
     assert directory.requested == [0]
+
+
+def _static_client(token: str) -> tuple[TestClient, _SnapshotDirectory]:
+    directory = _SnapshotDirectory()
+
+    async def resolver(request: Any) -> Principal | None:
+        return None
+
+    application = FastApiConsole(
+        ConsoleSettings(directory_token=token),
+        directory=directory,
+        identity_resolver=resolver,
+        csrf=CsrfConfig(),
+    ).build()
+    return TestClient(application), directory
+
+
+def test_the_static_directory_token_is_accepted() -> None:
+    client, directory = _static_client("shared-secret")
+
+    response = client.get(
+        "/internal/directory/v1/snapshot",
+        headers={"Authorization": "Bearer shared-secret"},
+    )
+
+    assert response.status_code == 200
+    assert directory.requested == [0]
+
+
+def test_a_wrong_static_directory_token_is_refused() -> None:
+    client, _directory = _static_client("shared-secret")
+
+    response = client.get(
+        "/internal/directory/v1/snapshot",
+        headers={"Authorization": "Bearer not-the-token"},
+    )
+
+    assert response.status_code == 401

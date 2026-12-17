@@ -9,6 +9,7 @@ framework would get its own module like this one; the pages do not change.
 
 from __future__ import annotations
 
+import hmac
 from pathlib import Path
 from typing import Any
 
@@ -153,6 +154,14 @@ class FastApiConsole:
             raise HTTPException(status_code=403, detail=f"permission required: {permission}")
         return principal
 
+    def require_snapshot(self, request: Any) -> None:
+        """A JWT with ``directory:read``, or the deployment's static token."""
+        configured = self.settings.directory_token
+        supplied = self.token(request)
+        if configured and supplied and hmac.compare_digest(supplied, configured):
+            return
+        self.require(request, ConsolePermissions.DIRECTORY_READ)
+
     def build(self) -> FastAPI:
         app = FastAPI(title="agentplane console", docs_url=None, redoc_url=None)
         app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
@@ -201,7 +210,7 @@ class FastApiConsole:
             asks who a user is again. ``full`` is the operator's way of saying
             "forget my cursor and send everything".
             """
-            self.require(request, ConsolePermissions.DIRECTORY_READ)
+            self.require_snapshot(request)
             snapshot = await self.directory.snapshot(since=0 if full else since)
             return JSONResponse(snapshot.to_dict())
 

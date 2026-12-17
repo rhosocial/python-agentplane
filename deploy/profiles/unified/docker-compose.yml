@@ -1,0 +1,74 @@
+# deploy/profiles/unified/docker-compose.yml
+#
+# The unified profile: the identity stack plus the management console, both
+# reading the same `user` database. The console is the only addition; every
+# other service comes from deploy/stack.
+#
+#   docker compose -f deploy/stack/docker-compose.yml \
+#                  -f deploy/profiles/unified/docker-compose.yml up -d
+#
+# The console image is built from the checked-out sources (three named build
+# contexts, because none of the four packages is on an index at this version):
+
+services:
+  console:
+    image: ${CONSOLE_IMAGE:-rhosocial/agentplane-console:local}
+    build:
+      context: ../../..
+      dockerfile: apps/console/Dockerfile
+      additional_contexts:
+        user: ../../../../python-user
+        activerecord: ../../../../python-activerecord
+        activerecord-postgres: ../../../../python-activerecord-postgres
+    container_name: rhosocial-identity-console
+    restart: unless-stopped
+    environment:
+      CONSOLE_ISSUER: ${PUBLIC_SCHEME:-https}://${AUTH_DOMAIN:?set AUTH_DOMAIN in .env}/realms/rhosocial
+      CONSOLE_AUDIENCE: ${CONSOLE_AUDIENCE:-console}
+      CONSOLE_LOGIN_URL: ${PUBLIC_SCHEME:-https}://${APP_DOMAIN:?set APP_DOMAIN in .env}/auth/continue
+      # The console pulls each application's manifest; tracker-web is internal.
+      CONSOLE_APPS: http://tracker-web:8002
+      CONSOLE_DB_HOST: postgres
+      CONSOLE_DB_PORT: "5432"
+      CONSOLE_DB_USER: user
+      CONSOLE_DB_PASSWORD: ${USER_DB_PASSWORD:?set USER_DB_PASSWORD in .env}
+      CONSOLE_DB_NAME: user
+      CONSOLE_DB_SSLMODE: disable
+      CONSOLE_KEYCLOAK_URL: http://keycloak:8080
+      CONSOLE_KEYCLOAK_REALM: rhosocial
+      CONSOLE_KEYCLOAK_CLIENT_ID: console-admin
+      CONSOLE_KEYCLOAK_CLIENT_SECRET: ${CONSOLE_KEYCLOAK_CLIENT_SECRET:-}
+      # Opt-in static token for the directory snapshot (see the profile README).
+      CONSOLE_DIRECTORY_TOKEN: ${CONSOLE_DIRECTORY_TOKEN:-}
+      CONSOLE_AUDIT_FALLBACK: /var/lib/console/audit.jsonl
+    volumes:
+      - console-audit:/var/lib/console
+    ports:
+      - "${BIND_ADDR:-127.0.0.1}:${CONSOLE_PORT:-8090}:8090"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - |
+          import urllib.request
+          urllib.request.urlopen("http://127.0.0.1:8090/livez", timeout=5)
+      interval: 15s
+      timeout: 10s
+      retries: 5
+      start_period: 20s
+    networks:
+      - edge
+      - backend
+
+  caddy:
+    environment:
+      CONSOLE_DOMAIN: ${CONSOLE_DOMAIN:?set CONSOLE_DOMAIN in .env}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+
+volumes:
+  console-audit:
