@@ -77,7 +77,30 @@ Configuration (`CONSOLE_*`):
 | `CONSOLE_KEYCLOAK_REALM` | from the issuer | the realm whose accounts are administered |
 | `CONSOLE_KEYCLOAK_URL` | from the issuer | the Keycloak root |
 | `CONSOLE_AUDIT_FALLBACK` | empty | JSONL file for audit rows the database refuses |
+| `CONSOLE_MASTER_KEY` | empty | Fernet key(s) encrypting secrets in the settings table; the first encrypts, all decrypt (rotation) |
 | `CONSOLE_DB_*` | `USER_DB_*` | the shared identity database |
+
+### System configuration table
+
+Settings that change between deployments (and between restarts) live in the
+`system_settings` table instead of the environment: `agentplane-console config`
+reads and writes them, and `agentplane-console db migrate` creates the table.
+The environment keeps only bootstrap values (database, bind address, TLS files,
+master key).
+
+| Command | What it does |
+|---|---|
+| `config list [--known] [--reveal] [--json]` | every stored setting (or every accepted key with its default) |
+| `config get KEY [KEY …] [--reveal] [--json]` | one or more settings; exit 1 if any is unset |
+| `config set KEY=VALUE [KEY=VALUE …]` | validate against `ConsoleSettings` and store (batch) |
+| `config secret KEY=VALUE [KEY=VALUE …]` | the same, encrypted with `CONSOLE_MASTER_KEY` |
+| `config unset KEY [KEY …]` | remove (a secret needs no key to be removed) |
+
+Values are read as JSON when they parse as such (`port=8091`, `apps=["…"]`),
+otherwise as strings; each is coerced to the setting's declared type and an
+unknown key or a wrong type is refused before anything is written. Every write
+is recorded in `audit_log` (`setting.set` / `setting.unset`), and a stored
+secret is never printed unless `--reveal` is given.
 
 The identity schema is the identity application's: `rar-user init` creates it,
 and the console only reads it. Starting the console against an empty database

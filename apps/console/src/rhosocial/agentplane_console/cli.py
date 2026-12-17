@@ -27,7 +27,7 @@ from .settings import ConsoleSettings
 class ConsoleCommand:
     """The ``agentplane-console`` command."""
 
-    COMMANDS = frozenset({"serve", "doctor", "db", "apps", "audit", "pages"})
+    COMMANDS = frozenset({"serve", "doctor", "db", "apps", "audit", "config", "pages"})
 
     def main(self, argv: list[str] | None = None) -> int:
         raw = list(argv) if argv is not None else sys.argv[1:]
@@ -60,7 +60,11 @@ class ConsoleCommand:
         if command == "doctor":
             return run_coroutine(self.doctor(settings))
         if command == "db":
+            if args.action == "migrate":
+                return run_coroutine(self.db_migrate(settings))
             return run_coroutine(self.db_status(settings))
+        if command == "config":
+            return run_coroutine(self.config_command(settings, args))
         if command == "apps":
             return run_coroutine(self.apps_export(settings, out=args.out))
         if command == "audit":
@@ -82,8 +86,8 @@ class ConsoleCommand:
 
         sub.add_parser("doctor", help="check configuration, database, Keycloak and apps")
 
-        db = sub.add_parser("db", help="report what the identity database holds")
-        db.add_argument("action", choices=["status"])
+        db = sub.add_parser("db", help="report or initialize the console's tables")
+        db.add_argument("action", choices=["status", "migrate"])
 
         apps = sub.add_parser("apps", help="export the application catalogue")
         apps.add_argument("action", choices=["export"])
@@ -93,6 +97,25 @@ class ConsoleCommand:
         audit.add_argument("action", choices=["export"])
         audit.add_argument("--out", default="", help="file to write (default: stdout)")
         audit.add_argument("--limit", type=int, default=1000, help="rows to export")
+
+        config = sub.add_parser("config", help="manage the system configuration")
+        config_sub = config.add_subparsers(dest="config_action", required=True)
+        listing = config_sub.add_parser("list", help="every stored setting")
+        listing.add_argument("--reveal", action="store_true", help="print secret values")
+        listing.add_argument("--json", action="store_true", help="machine-readable output")
+        listing.add_argument(
+            "--known", action="store_true", help="accepted keys and their defaults, stored or not"
+        )
+        reading = config_sub.add_parser("get", help="one or more settings")
+        reading.add_argument("keys", nargs="+", metavar="KEY")
+        reading.add_argument("--reveal", action="store_true", help="print secret values")
+        reading.add_argument("--json", action="store_true", help="machine-readable output")
+        writing = config_sub.add_parser("set", help="store one or more settings (KEY=VALUE)")
+        writing.add_argument("pairs", nargs="+", metavar="KEY=VALUE")
+        hiding = config_sub.add_parser("secret", help="store encrypted secrets (KEY=VALUE)")
+        hiding.add_argument("pairs", nargs="+", metavar="KEY=VALUE")
+        removing = config_sub.add_parser("unset", help="remove one or more settings")
+        removing.add_argument("keys", nargs="+", metavar="KEY")
 
         pages = sub.add_parser("pages", help="render every page from fixtures")
         pages.add_argument("action", choices=["render"])
@@ -214,6 +237,109 @@ class ConsoleCommand:
         finally:
             await backend.disconnect()
         return 0
+
+    async def db_migrate(self, settings: ConsoleSettings) -> int:
+        """Create the console's own tables (system_settings) when they are missing."""
+        from .config import ConfigStore
+
+        backend = await self.connect(settings)
+        try:
+            await ConfigStore(backend).migrate()
+            sys.stdout.write("system_settings: ready\n")
+        finally:
+            await backend.disconnect()
+        return 0
+
+    async def config_command(self, settings: ConsoleSettings, args: Any) -> int:
+        """Dispatch one `config` action over the store."""
+        from .config import ConfigStore, SecretCodec
+
+        backend = await self.connect(settings)
+        try:
+            store = ConfigStore(
+                backend,
+                codec=SecretCodec.from_environment(settings.master_key),
+            )
+            if args.config_action == "list":
+                if args.known:
+                    entries = await store.entries()
+                    self.print_known({entry.key for entry in entries})
+                    return 0
+                return self.print_entries(
+                    await store.entries(), reveal=args.reveal, as_json=args.json
+                )
+            if args.config_action == "get":
+                entries = await store.view(args.keys)
+                missing = sorted(set(args.keys) - {entry.key for entry in entries})
+                self.print_entries(entries, reveal=args.reveal, as_json=args.json)
+                for key in missing:
+                    sys.stderr.write(f"not set: {key}\n")
+                return 1 if missing else 0
+            if args.config_action in ("set", "secret"):
+                pairs = self.parse_pairs(args.pairs)
+                if args.config_action == "secret":
+                    changed = await store.update({}, secrets=pairs)
+                else:
+                    changed = await store.update(pairs)
+                sys.stdout.write(f"stored {changed} setting(s)\n")
+                return 0
+            if args.config_action == "unset":
+                removed = await store.remove(args.keys)
+                sys.stdout.write(f"removed {removed} setting(s)\n")
+                return 0
+        except (ValueError, RuntimeError) as exc:
+            sys.stderr.write(f"Error: {exc}\n")
+            return 1
+        finally:
+            await backend.disconnect()
+        return 2
+
+    def print_entries(self, entries: Any, *, reveal: bool, as_json: bool) -> int:
+        """One line per entry (or one JSON document), secrets masked by default."""
+        if as_json:
+            import json
+
+            payload = [
+                {
+                    "key": entry.key,
+                    "value": entry.value if (reveal or not entry.secret) else "***",
+                    "secret": entry.secret,
+                    "updated_at": entry.updated_at,
+                    "updated_by": entry.updated_by,
+                }
+                for entry in entries
+            ]
+            sys.stdout.write(json.dumps(payload, indent=2, ensure_ascii=False) + "\n")
+            return 0
+        for entry in entries:
+            value = entry.value if (reveal or not entry.secret) else "***"
+            sys.stdout.write(f"{entry.key} = {value}\n")
+        return 0
+
+    def print_known(self, stored: set[str]) -> None:
+        """Every accepted key with its declared default and stored state."""
+        import dataclasses
+
+        for field in dataclasses.fields(ConsoleSettings):
+            default = field.default if field.default is not dataclasses.MISSING else ""
+            mark = "*" if field.name in stored else " "
+            sys.stdout.write(f"{mark} {field.name} = {default!r}\n")
+
+    @staticmethod
+    def parse_pairs(pairs: list[str]) -> dict[str, Any]:
+        """KEY=VALUE arguments, each value read as JSON when it parses as such."""
+        import json
+
+        parsed: dict[str, Any] = {}
+        for pair in pairs:
+            key, separator, raw = pair.partition("=")
+            if not separator or not key.strip():
+                raise ValueError(f"not a KEY=VALUE pair: {pair!r}")
+            try:
+                parsed[key.strip()] = json.loads(raw)
+            except ValueError:
+                parsed[key.strip()] = raw
+        return parsed
 
     async def apps_export(self, settings: ConsoleSettings, *, out: str) -> int:
         """Write the catalogue as JSON, one object per application."""
