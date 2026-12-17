@@ -1,0 +1,57 @@
+{# examples/service_desk/templates/expenses.html #}
+{% extends "base.html" %}
+
+{% block title %}Expenses · Service Desk{% endblock %}
+
+{% block content %}
+  <p class="meta">
+    Viewer <strong>{{ viewer }}</strong> · {{ scope }} scope · department
+    <strong>{{ department }}</strong> · {{ count }} expense(s)
+  </p>
+
+  <table>
+    <thead>
+      <tr>
+        <th scope="col">ID</th>
+        <th scope="col">Requester</th>
+        <th scope="col">Amount</th>
+        <th scope="col">Status</th>
+        <th scope="col">Purpose</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for expense in expenses %}
+        <tr>
+          <td>{{ expense.id }}</td>
+          <td>{{ expense.requester }}</td>
+          <td class="amount">{{ expense.amount }} {{ expense.currency }}</td>
+          <td>{{ expense.status }}</td>
+          <td>{{ expense.purpose }}</td>
+        </tr>
+      {% else %}
+        <tr>
+          <td colspan="5">No expenses yet.</td>
+        </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+
+  <h2>New expense</h2>
+  <form method="post" action="/desk/expenses">
+    {# The double-submit token: the shell compares this with its own cookie. #}
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <label>
+      Amount
+      <input type="text" name="amount" inputmode="decimal" placeholder="120.00" required>
+    </label>
+    <label>
+      Currency
+      <input type="text" name="currency" value="CNY" maxlength="3">
+    </label>
+    <label>
+      Purpose
+      <input type="text" name="purpose" maxlength="200" required>
+    </label>
+    <button type="submit">Submit expense</button>
+  </form>
+{% endblock %}
