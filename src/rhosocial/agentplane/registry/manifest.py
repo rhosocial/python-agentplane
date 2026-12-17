@@ -11,8 +11,9 @@ nothing here is domain data -- see ``docs/domain-app-spec.md``.
 from __future__ import annotations
 
 import re
+from collections.abc import Mapping
 from dataclasses import dataclass, field
-from typing import Any, Mapping
+from typing import Any
 
 from .version import AppVersion
 
@@ -116,8 +117,9 @@ class WidgetDescriptor:
             kind=kind,
             title={str(k): str(v) for k, v in title.items()},
             url=url,
-            required_permission=(str(raw["required_permission"])
-                                 if raw.get("required_permission") else None),
+            required_permission=(
+                str(raw["required_permission"]) if raw.get("required_permission") else None
+            ),
             size=str(raw.get("size") or "normal"),
             refresh_seconds=int(refresh) if refresh is not None else None,
         )
@@ -160,8 +162,9 @@ class FeedDescriptor:
             id=feed_id,
             title={str(k): str(v) for k, v in title.items()},
             url=url,
-            required_permission=(str(raw["required_permission"])
-                                 if raw.get("required_permission") else None),
+            required_permission=(
+                str(raw["required_permission"]) if raw.get("required_permission") else None
+            ),
         )
 
     def to_mapping(self) -> dict[str, Any]:
