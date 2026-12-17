@@ -57,7 +57,7 @@ class _Registry:
         )
 
 
-def _client(login_url: str = "") -> tuple[TestClient, _Directory]:
+def _client(login_url: str = "", **settings_kwargs: object) -> tuple[TestClient, _Directory]:
     directory = _Directory()
 
     async def resolver(request):  # noqa: ANN001, ANN202 - the injected seam
@@ -65,7 +65,9 @@ def _client(login_url: str = "") -> tuple[TestClient, _Directory]:
             return Principal("alice", frozenset({"console.admin:admin"}), claims={})
         return None
 
-    settings = ConsoleSettings(login_url=login_url, admin_scope="console.admin:admin")
+    settings = ConsoleSettings(
+        login_url=login_url, admin_scope="console.admin:admin", **settings_kwargs
+    )
     application = FastApiConsole(
         settings,
         directory=directory,
@@ -118,10 +120,10 @@ def test_a_role_change_needs_the_csrf_cookie() -> None:
 def test_the_language_switch_sets_the_cookie_and_survives() -> None:
     client, _directory = _client()
 
-    switched = client.get("/locale/zh_CN?next=/", follow_redirects=False)
+    switched = client.get("/locale/zh-CN?next=/", follow_redirects=False)
 
     assert switched.status_code == 303
-    assert client.cookies.get("RHOSOCIAL_LOCALE") == "zh_CN"
+    assert client.cookies.get("RHOSOCIAL_LOCALE") == "zh-CN"
     page = client.get("/", headers={"x-admin": "yes"})
     # The dashboard heading is translated; the document language follows too.
     assert "概览" in page.text
@@ -133,3 +135,33 @@ def test_probes_need_no_session() -> None:
 
     assert client.get("/livez").status_code == 200
     assert client.get("/healthz").status_code == 200
+
+
+def test_a_fixed_language_hides_the_switcher_and_the_route() -> None:
+    client, _directory = _client(locale_mode="fixed", locale="zh-CN")
+
+    page = client.get("/", headers={"x-admin": "yes"})
+
+    assert page.status_code == 200
+    assert "概览" in page.text
+    assert 'lang="zh-CN"' in page.text
+    assert "data-locale-switch" not in page.text
+    assert client.get("/locale/fr", follow_redirects=False).status_code == 404
+
+
+def test_a_fixed_language_ignores_a_stored_choice() -> None:
+    client, _directory = _client(locale_mode="fixed", locale="zh-CN")
+    client.cookies.set("RHOSOCIAL_LOCALE", "fr")
+
+    page = client.get("/", headers={"x-admin": "yes"})
+
+    assert "概览" in page.text
+
+
+def test_auto_mode_follows_the_browser_header() -> None:
+    client, _directory = _client()
+
+    page = client.get("/", headers={"x-admin": "yes", "accept-language": "fr-FR, en;q=0.5"})
+
+    assert "Tableau de bord" in page.text
+    assert 'lang="fr"' in page.text

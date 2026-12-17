@@ -17,7 +17,6 @@ from rhosocial.agentplane.registry.manifest import WidgetDescriptor
 from rhosocial.agentplane.security.base import Principal
 
 from .access import ConsolePermissions
-from .i18n import LANGUAGES
 from .org import AuditRow, GroupRow, IdentityView, MemberRow, PermissionRow, RoleRow, UserRow
 from .pages import ConsolePages
 from .registry import AppCard
@@ -214,7 +213,7 @@ class PreviewPages:
 
     async def render(self, out: Path, locales: tuple[str, ...] | None = None) -> list[Path]:
         """Write every page for every locale; returns the files written."""
-        chosen = locales or tuple(code for code, _label in LANGUAGES)
+        chosen = locales or tuple(code for code, _label in self.pages.policy.languages())
         out.mkdir(parents=True, exist_ok=True)
         written: list[Path] = []
         for locale in chosen:

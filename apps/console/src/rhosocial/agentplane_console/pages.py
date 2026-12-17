@@ -16,12 +16,13 @@ from typing import Any
 
 from jinja2 import Environment, FileSystemLoader, select_autoescape
 
+from rhosocial.agentplane.core.locale import LocalePolicy
 from rhosocial.agentplane.security.base import Principal
 from rhosocial.agentplane.security.csrf.base import CsrfConfig, check, cookie_header
 from rhosocial.agentplane.shell.web.base import Page
 
 from .access import AccessPolicy, ConsolePermissions
-from .i18n import DEFAULT_LOCALE, LANGUAGES, Translations
+from .i18n import ConsoleLocales, Translations
 from .registry import AppRegistry
 from .settings import ConsoleSettings
 from .widgets import WidgetService
@@ -41,9 +42,11 @@ class ConsolePages:
         widgets: WidgetService | None = None,
         identity: Any = None,
         access: AccessPolicy | None = None,
+        policy: LocalePolicy | None = None,
         csrf: CsrfConfig | None = None,
     ) -> None:
         self.settings = settings
+        self.policy = policy or ConsoleLocales.policy(settings)
         self.access = access or AccessPolicy(
             admin_scope=settings.admin_scope, admin_role=settings.admin_role
         )
@@ -75,9 +78,9 @@ class ConsolePages:
                     status=303,
                     headers={"Location": f"{self.settings.login_url}{separator}next={url}"},
                 )
-            return self.error(locale=DEFAULT_LOCALE, status=403)
+            return self.error(locale=self.policy.default, status=403)
         if not self.access.can(principal, permission):
-            return self.error(locale=DEFAULT_LOCALE, status=403)
+            return self.error(locale=self.policy.default, status=403)
         return None
 
     # --- pages --------------------------------------------------------------
@@ -530,12 +533,15 @@ class ConsolePages:
         **context: Any,
     ) -> Page:
         token = self.csrf.issue()
+        resolved = self.policy.resolve(cookie=locale)
         body = (
-            self.environment(locale)
+            self.environment(self.policy.catalog(resolved))
             .get_template(template)
             .render(
-                locale=locale,
-                languages=LANGUAGES,
+                locale=resolved,
+                direction=self.policy.direction(resolved),
+                switcher=self.policy.switcher(),
+                languages=self.policy.languages(),
                 next_path=next_path,
                 csrf_field=self.csrf.form_field,
                 csrf_token=token,
@@ -549,12 +555,15 @@ class ConsolePages:
         )
 
     def error(self, *, locale: str, status: int) -> Page:
+        resolved = self.policy.resolve(cookie=locale)
         body = (
-            self.environment(locale)
+            self.environment(self.policy.catalog(resolved))
             .get_template("error.html")
             .render(
-                locale=locale,
-                languages=LANGUAGES,
+                locale=resolved,
+                direction=self.policy.direction(resolved),
+                switcher=self.policy.switcher(),
+                languages=self.policy.languages(),
                 next_path="/",
                 status=status,
                 permissions=frozenset(),

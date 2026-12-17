@@ -401,11 +401,12 @@ class ConsoleCommand:
 
     async def pages_render(self, *, out: str, locale: str) -> int:
         """Render every page from fixtures, for static observation."""
-        from .i18n import LANGUAGES
         from .preview import PreviewPages
 
-        locales = tuple(code for code, _label in LANGUAGES) if locale == "all" else (locale,)
-        written = await PreviewPages().render(Path(out), locales=locales)
+        preview = PreviewPages()
+        languages = [code for code, _label in preview.pages.policy.languages()]
+        locales = tuple(languages) if locale == "all" else (locale,)
+        written = await preview.render(Path(out), locales=locales)
         sys.stdout.write(f"wrote {len(written)} pages to {out}\n")
         return 0
 

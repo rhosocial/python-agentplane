@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="{{ locale|replace('_', '-') }}" dir="{{ 'rtl' if locale == 'ar' else 'ltr' }}">
+<html lang="{{ locale }}" dir="{{ direction }}">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -21,12 +21,14 @@
         {% if 'console.groups:read' in permissions %}<a class="nav__link{% if active == '/groups' %} is-active{% endif %}" href="/groups">{{ gettext("Groups") }}</a>{% endif %}
         {% if 'console.audit:read' in permissions %}<a class="nav__link{% if active == '/audit' %} is-active{% endif %}" href="/audit">{{ gettext("Audit") }}</a>{% endif %}
       </nav>
+      {% if switcher %}
       <select class="locale" data-locale-switch aria-label="{{ gettext('Language') }}">
         {% for code, label in languages %}
         <option value="/locale/{{ code }}?next={{ next_path }}"
-                lang="{{ code|replace('_', '-') }}"{% if code == locale %} selected{% endif %}>{{ label }}</option>
+                lang="{{ code }}"{% if code == locale %} selected{% endif %}>{{ label }}</option>
         {% endfor %}
       </select>
+      {% endif %}
     </div>
   </header>
   <main class="container">

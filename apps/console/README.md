@@ -79,6 +79,10 @@ Configuration (`CONSOLE_*`):
 | `CONSOLE_AUDIT_FALLBACK` | empty | JSONL file for audit rows the database refuses |
 | `CONSOLE_MASTER_KEY` | empty | Fernet key(s) encrypting secrets in the settings table; the first encrypts, all decrypt (rotation) |
 | `CONSOLE_CONFIG_FILE` | empty | a JSON or TOML settings document read between the environment and the table |
+| `CONSOLE_LOCALE_MODE` | `auto` | `auto` negotiates the language, `fixed` serves one |
+| `CONSOLE_LOCALE` | `en` | the language a `fixed` deployment serves |
+| `CONSOLE_LOCALE_DEFAULT` | `en` | the fallback language in `auto` |
+| `CONSOLE_LOCALES_EXTRA` | empty | comma-separated extra catalogue directories (a `locale.json` beside one names the language and may declare RTL) |
 | `CONSOLE_DB_*` | `USER_DB_*` | the shared identity database |
 
 ### System configuration table

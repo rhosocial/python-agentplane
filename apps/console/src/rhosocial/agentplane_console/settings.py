@@ -39,6 +39,13 @@ class ConsoleSettings:
     #: environment and before the system table: the middle layer.
     config_file: str = ""
 
+    #: Language policy: ``auto`` negotiates, ``fixed`` serves one language.
+    #: ``locales_extra`` adds catalogue directories (comma-separated).
+    locale_mode: str = "auto"
+    locale: str = "en"
+    locale_default: str = "en"
+    locales_extra: str = ""
+
     #: Where the console listens.
     host: str = "127.0.0.1"
     port: int = 8090
@@ -90,6 +97,10 @@ class ConsoleSettings:
             master_key=os.getenv("CONSOLE_MASTER_KEY", ""),
             cache_seconds=int(os.getenv("CONSOLE_APP_CACHE_SECONDS", "60")),
             config_file=os.getenv("CONSOLE_CONFIG_FILE", ""),
+            locale_mode=os.getenv("CONSOLE_LOCALE_MODE", "auto"),
+            locale=os.getenv("CONSOLE_LOCALE", "en"),
+            locale_default=os.getenv("CONSOLE_LOCALE_DEFAULT", "en"),
+            locales_extra=os.getenv("CONSOLE_LOCALES_EXTRA", ""),
             host=os.getenv("CONSOLE_HOST", "127.0.0.1"),
             port=int(os.getenv("CONSOLE_PORT", "8090")),
             db_host=os.getenv("CONSOLE_DB_HOST", os.getenv("USER_DB_HOST", "localhost")),

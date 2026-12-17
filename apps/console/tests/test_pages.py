@@ -11,7 +11,7 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
-from rhosocial.agentplane_console.i18n import LocaleChoice, Translations  # noqa: E402
+from rhosocial.agentplane_console.i18n import ConsoleLocales, Translations  # noqa: E402
 from rhosocial.agentplane_console.pages import ConsolePages  # noqa: E402
 from rhosocial.agentplane_console.registry import AppCard  # noqa: E402
 from rhosocial.agentplane_console.settings import ConsoleSettings  # noqa: E402
@@ -162,11 +162,13 @@ async def test_a_revocation_takes_the_same_path() -> None:
 
 
 def test_the_six_languages_and_the_chinese_normalisation() -> None:
-    assert LocaleChoice.normalize("zh-TW") == "zh_CN"
-    assert LocaleChoice.normalize("pt-BR") == "es"
-    assert LocaleChoice.normalize("uk-UA") == "ru"
-    assert LocaleChoice.normalize("de-DE") is None
-    assert LocaleChoice.resolve(None, "de-DE, fr;q=0.8") == "fr"
+    policy = ConsoleLocales.policy(ConsoleSettings())
+
+    assert policy.catalog("zh-TW") == "zh_CN"
+    assert policy.catalog("pt-BR") == "es"
+    assert policy.catalog("uk-UA") == "ru"
+    assert policy.catalog("de-DE") == "en"
+    assert policy.resolve(accept_language="de-DE, fr;q=0.8") == "fr"
 
 
 def test_each_catalogue_loads_and_translates_one_sentence() -> None:

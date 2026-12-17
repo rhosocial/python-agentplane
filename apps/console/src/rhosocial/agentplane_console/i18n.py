@@ -1,71 +1,54 @@
 # apps/console/src/rhosocial/agentplane_console/i18n.py
 
-"""The console's six languages, resolved the way the rest of the platform does.
+"""The console's languages: the framework's policy over its own catalogues.
 
-Chinese is delivered as modern simplified Chinese only: every Chinese variant
-maps to ``zh_CN``. Near languages map explicitly (Portuguese to Spanish, Ukrainian
-to Russian, Persian to Arabic); an unrelated language falls back to English.
+Negotiation, normalisation and direction are not the console's own rules --
+``LocalePolicy`` decides them for every default application. This module only
+names where the catalogues live and how a deployment's settings become a
+policy.
 """
 
 from __future__ import annotations
 
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
-LOCALES_DIR = Path(__file__).resolve().parent / "locales"
+from rhosocial.agentplane.core.locale import LocalePolicy
 
-#: The six UN working languages, in the order the switcher shows them.
-LANGUAGES: tuple[tuple[str, str], ...] = (
-    ("en", "English"),
-    ("zh_CN", "简体中文"),
-    ("ar", "العربية"),
-    ("fr", "Français"),
-    ("ru", "Русский"),
-    ("es", "Español"),
-)
-DEFAULT_LOCALE = "en"
+LOCALES_DIR = Path(__file__).resolve().parent / "locales"
 LOCALE_COOKIE = "RHOSOCIAL_LOCALE"
 
-_NATIVE_PRIMARY = {"en", "zh", "ar", "fr", "ru", "es"}
-_NEAR = {
-    "pt": "es",
-    "gl": "es",
-    "ca": "es",
-    "uk": "ru",
-    "be": "ru",
-    "fa": "ar",
-    "ur": "ar",
-}
+#: The packaged name of the Chinese catalogue (the policy's default is 中文).
+CHINESE_LABEL = "简体中文"
 
 
-class LocaleChoice:
-    """Normalise one language tag, and resolve what a request prefers."""
+class ConsoleLocales:
+    """Build the language policy for one deployment."""
 
     @classmethod
-    def normalize(cls, tag: str | None) -> str | None:
-        """The supported catalogue for ``tag``, or ``None`` when none matches."""
-        text = str(tag or "").strip().replace("_", "-").lower()
-        if not text:
-            return None
-        primary = text.split("-", 1)[0]
-        if primary == "zh":
-            return "zh_CN"
-        if primary in _NATIVE_PRIMARY:
-            return primary if primary != "zh" else "zh_CN"
-        return _NEAR.get(primary)
+    def policy(cls, settings: Any) -> LocalePolicy:
+        """Packaged catalogues first, then any extra directories.
 
-    @classmethod
-    def resolve(cls, cookie: str | None, accept_language: str | None) -> str:
-        """Cookie first, then the header's ordered preferences, then English."""
-        chosen = cls.normalize(cookie)
-        if chosen:
-            return chosen
-        for item in str(accept_language or "").split(","):
-            tag = item.split(";", 1)[0].strip()
-            chosen = cls.normalize(tag)
-            if chosen:
-                return chosen
-        return DEFAULT_LOCALE
+        ``CONSOLE_LOCALES_EXTRA`` is a comma-separated list of directories in
+        the same shape as ``locales/``; a code found in both is overridden by
+        the extra one, so a deployment can correct a translation without a new
+        release. ``locale.json`` beside a catalogue names the language and may
+        declare it right-to-left.
+        """
+        extras = [
+            part.strip()
+            for part in str(getattr(settings, "locales_extra", "")).split(",")
+            if part.strip()
+        ]
+        policy = LocalePolicy.discover(
+            [LOCALES_DIR, *extras],
+            mode=str(getattr(settings, "locale_mode", "auto")),
+            default=str(getattr(settings, "locale_default", "en")),
+            fixed=str(getattr(settings, "locale", "en")),
+            cookie=LOCALE_COOKIE,
+        )
+        return replace(policy, labels={**policy.labels, "zh-CN": CHINESE_LABEL})
 
 
 class Translations:

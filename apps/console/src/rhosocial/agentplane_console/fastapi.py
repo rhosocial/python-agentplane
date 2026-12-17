@@ -31,7 +31,7 @@ from .api import (
     RoleModel,
     UserModel,
 )
-from .i18n import LOCALE_COOKIE, LocaleChoice
+from .i18n import LOCALE_COOKIE
 from .pages import ConsolePages
 from .registry import AppRegistry
 from .settings import ConsoleSettings
@@ -170,24 +170,29 @@ class FastApiConsole:
         async def attach_context(request: Request, call_next: Any) -> Any:
             public = request.url.path in PUBLIC_PATHS
             request.state.principal = None if public else await self._resolve(request)
-            request.state.locale = LocaleChoice.resolve(
-                request.cookies.get(LOCALE_COOKIE), request.headers.get("accept-language")
+            request.state.locale = self.pages.policy.resolve(
+                cookie=request.cookies.get(LOCALE_COOKIE),
+                accept_language=request.headers.get("accept-language"),
             )
             return await call_next(request)
 
         app.add_middleware(SecurityHeaders)
 
-        @app.get("/locale/{code}", include_in_schema=False)
-        async def switch_locale(code: str, request: Request) -> Any:
-            target = str(request.query_params.get("next") or "/")
-            response = RedirectResponse(target, status_code=303)
-            response.set_cookie(
-                LOCALE_COOKIE,
-                LocaleChoice.normalize(code) or "en",
-                path="/",
-                samesite="lax",
-            )
-            return response
+        if self.pages.policy.switcher():
+
+            @app.get("/locale/{code}", include_in_schema=False)
+            async def switch_locale(code: str, request: Request) -> Any:
+                target = str(request.query_params.get("next") or "/")
+                if not target.startswith("/") or target.startswith("//"):
+                    target = "/"
+                response = RedirectResponse(target, status_code=303)
+                response.set_cookie(
+                    LOCALE_COOKIE,
+                    self.pages.policy.match(code) or self.pages.policy.default,
+                    path="/",
+                    samesite="lax",
+                )
+                return response
 
         @app.get("/livez", include_in_schema=False)
         async def livez() -> JSONResponse:

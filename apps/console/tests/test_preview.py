@@ -29,11 +29,11 @@ PAGES = (
 
 
 async def test_every_page_renders_in_every_language(tmp_path: Path) -> None:
-    written = await PreviewPages().render(tmp_path, locales=("en", "zh_CN", "ar"))
+    written = await PreviewPages().render(tmp_path, locales=("en", "zh-CN", "ar"))
 
     assert len(written) == len(PAGES) * 3
     for page in PAGES:
-        for locale in ("en", "zh_CN", "ar"):
+        for locale in ("en", "zh-CN", "ar"):
             assert (tmp_path / f"{page}.{locale}.html").is_file()
             assert (tmp_path / f"{page}.{locale}.html").stat().st_size > 0
 

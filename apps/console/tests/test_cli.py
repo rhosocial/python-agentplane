@@ -19,7 +19,7 @@ def test_pages_render_writes_every_locale(tmp_path: Path) -> None:
     assert code == 0
     assert (tmp_path / "dashboard.en.html").is_file()
     assert (tmp_path / "dashboard.ar.html").is_file()
-    assert (tmp_path / "audit.zh_CN.html").is_file()
+    assert (tmp_path / "audit.zh-CN.html").is_file()
 
 
 def test_pages_render_accepts_one_locale(tmp_path: Path) -> None:

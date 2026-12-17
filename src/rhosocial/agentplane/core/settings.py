@@ -64,9 +64,7 @@ class FileSettings(SettingsProvider):
             try:
                 import tomllib
             except ImportError as exc:  # Python 3.10
-                raise RuntimeError(
-                    "reading TOML settings needs Python 3.11+ (tomllib)"
-                ) from exc
+                raise RuntimeError("reading TOML settings needs Python 3.11+ (tomllib)") from exc
             document = tomllib.loads(text)
         else:
             document = json.loads(text)
