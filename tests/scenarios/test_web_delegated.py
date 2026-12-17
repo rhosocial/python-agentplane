@@ -826,8 +826,13 @@ def test_both_pages_share_one_script_and_one_set_of_messages() -> None:
     assert body.count("form[data-delegated-form]") >= 1
     # Navigation is the step-up redirect only.
     assert body.count("location.assign") == 1
-    # Applications extend it by listening to the event it dispatches.
+    # Applications extend it by listening to the event it dispatches, and the
+    # event carries the sentence and its kind.
     assert "delegated:settled" in body
+    assert "message: message" in body
+    # Submission is delegated at the document, so a form swapped in later by an
+    # application still works without being bound again.
+    assert 'document.addEventListener("submit"' in body
     # Both pages read their sentences from the same rendered block.
     assert view.count("<template data-delegated-messages>") == 1
     assert window.count("<template data-delegated-messages>") == 1

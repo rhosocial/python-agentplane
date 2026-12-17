@@ -13,14 +13,16 @@
    - the copy comes from the rendered catalogue (`_delegated_messages.html`),
      never from this file.
 
-   An application that needs more (redrawing a list, for example) listens for
-   the `delegated:settled` event this script dispatches on the form.
+   Submission is handled by one listener on the document, so a form a page
+   renders later (after redrawing a region, for example) is submitted the same
+   way without being bound again. An application that needs more listens for
+   the `delegated:settled` event this script dispatches on the form; the event
+   carries the sentence and its kind, so the application never re-derives them.
 #}
 <script>
   (function () {
     "use strict";
-    var forms = document.querySelectorAll("form[data-delegated-form]");
-    if (!forms.length || typeof window.fetch !== "function") { return; }
+    if (typeof window.fetch !== "function") { return; }
 
     var messages = {};
     var template = document.querySelector("template[data-delegated-messages]");
@@ -73,8 +75,9 @@
     }
 
     function settle(form, data) {
-      var message = data.error_message || messages[data.state] || messages.failed;
-      show(form, message, KIND[data.state] || "danger");
+      var message = data.error_message || messages[data.state] || messages.failed || "";
+      var kind = KIND[data.state] || "danger";
+      show(form, message, kind);
       showResult(form, data.result);
 
       var note = document.querySelector("[data-delegated-remaining]");
@@ -94,10 +97,11 @@
         );
       }
 
-      /* Applications extend this by listening, not by copying the script. */
+      /* Applications extend this by listening, not by copying the script.
+       * The resolved sentence travels with the event. */
       form.dispatchEvent(new CustomEvent("delegated:settled", {
         bubbles: true,
-        detail: { state: data.state, answer: data }
+        detail: {state: data.state, kind: kind, message: message, answer: data}
       }));
     }
 
@@ -109,7 +113,7 @@
         body.append(submitter.name, submitter.value);
       }
       setBusy(form, true);
-      show(form, "", null);
+      show(form, messages.busy || "", "muted");
       fetch(form.getAttribute("action"), {
         method: "POST",
         body: body,
@@ -119,7 +123,7 @@
         return response.json().catch(function () { return null; });
       }).then(function (data) {
         if (!data) {
-          show(form, messages.failed, "danger");
+          show(form, messages.network || messages.failed || "", "danger");
           setBusy(form, false);
           return;
         }
@@ -130,21 +134,20 @@
         }
         settle(form, data);
       }).catch(function () {
-        show(form, messages.failed, "danger");
+        show(form, messages.network || messages.failed || "", "danger");
         setBusy(form, false);
       });
     }
 
-    function bind(form) {
-      if (form.getAttribute("data-delegated-bound") === "yes") { return; }
-      form.setAttribute("data-delegated-bound", "yes");
-      form.addEventListener("submit", function (event) {
-        event.preventDefault();
-        if (form.getAttribute("data-delegated-settled") === "yes") { return; }
-        submit(form, event);
-      });
-    }
-
-    Array.prototype.forEach.call(forms, bind);
+    /* Delegated at the document, so a form swapped in later still works. */
+    document.addEventListener("submit", function (event) {
+      var form = event.target;
+      if (!form || form.nodeName !== "FORM" || !form.hasAttribute("data-delegated-form")) {
+        return;
+      }
+      event.preventDefault();
+      if (form.getAttribute("data-delegated-settled") === "yes") { return; }
+      submit(form, event);
+    });
   })();
 </script>
