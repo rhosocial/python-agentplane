@@ -139,6 +139,36 @@
       });
     }
 
+    /* Every instant the page carries is a UTC <time datetime>; show it in the
+     * reader's zone and name that zone. This is the last step only: the
+     * attribute keeps the UTC instant and `title` keeps it visible. */
+    function localizeTimes() {
+      var locale = document.documentElement.getAttribute("lang") || "en";
+      var format;
+      try {
+        format = new Intl.DateTimeFormat(locale, {
+          year: "numeric",
+          month: "short",
+          day: "2-digit",
+          hour: "2-digit",
+          minute: "2-digit",
+          timeZoneName: "short"
+        });
+      } catch (error) {
+        return;
+      }
+      Array.prototype.forEach.call(
+        document.querySelectorAll("time[datetime]"),
+        function (node) {
+          var at = new Date(node.getAttribute("datetime"));
+          if (isNaN(at.getTime())) { return; }
+          node.textContent = format.format(at);
+          node.title = at.toISOString();
+        }
+      );
+    }
+    localizeTimes();
+
     /* Delegated at the document, so a form swapped in later still works. */
     document.addEventListener("submit", function (event) {
       var form = event.target;

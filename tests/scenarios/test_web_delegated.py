@@ -716,7 +716,7 @@ def _render_view(locale: str = "en") -> str:
         .get_template("delegated_view.html")
         .render(
             purpose="update_card",
-            expires_at="2026-12-16 12:48 UTC",
+            expires_at="2026-12-16T12:48:00+00:00",
             fields={"card": "4111"},
             reason_labels=(),
             form_path="/auth/delegated/abc",
@@ -751,6 +751,14 @@ def test_the_only_navigation_is_the_step_up_redirect() -> None:
     assert "window.location.assign(data.redirect)" in html
 
 
+def test_every_page_states_its_expiry_as_a_utc_time_element() -> None:
+    for html in (_render_view(), _render_window()):
+        # The attribute is the instant; the sentence is the fallback.
+        assert '<time datetime="2026-12-16T12:48:00+00:00">' in html
+        # And the shared script turns it into the reader's zone.
+        assert "Intl.DateTimeFormat" in html
+
+
 def test_the_page_follows_the_reading_direction() -> None:
     assert 'dir="rtl"' in _render_view("ar")
     assert 'dir="ltr"' in _render_view("en")
@@ -764,7 +772,7 @@ def _render_window(locale: str = "en", *, uses: int = 1, max_uses: int | None = 
         .get_template("delegated_window.html")
         .render(
             purpose="manage_access",
-            expires_at="2026-12-16 12:48 UTC",
+            expires_at="2026-12-16T12:48:00+00:00",
             fields={"repository": "alice/one"},
             uses=uses,
             max_uses=max_uses,

@@ -9,7 +9,7 @@
 <body>
   <main>
     <h1>{{ gettext("Confirm") }}: {{ purpose }}</h1>
-    <p>{{ gettext("This one-time link expires at") }} <bdi>{{ expires_at }}</bdi>.</p>
+    <p>{{ gettext("This one-time link expires at") }} <time datetime="{{ expires_at }}">{{ expires_at }}</time>.</p>
     {% if reason_labels %}
     <h2>{{ gettext("Why this was requested") }}</h2>
     <ul>
