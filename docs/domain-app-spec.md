@@ -39,15 +39,19 @@
   "schema_version": 1,
   "app_id": "ghat",
   "name": "GitHub Actions Tracker",
-  "version": "1.0.0.dev1",
+  "version": "1.0.0-dev1",
   "build": {"revision": "…", "built_at": "…"},
   "owner": {"name": "…", "contact": "…"},
+  "source": "https://github.com/rhosocial/python-github-actions-tracker",
+  "license": "Apache-2.0",
+  "languages": ["en", "zh-CN", "ar", "fr", "ru", "es"],
+  "default_language": "en",
   "entry_points": {
-    "web": "https://…/",
-    "rest": "https://…/api/v1",
-    "mcp": "https://…/mcp"
+    "web": "https://ghat.example.com/",
+    "rest": "https://ghat.example.com/api/v1",
+    "mcp": "https://ghat.example.com/mcp"
   },
-  "health": {"live": "…/livez", "ready": "…/readyz"},
+  "health": {"live": "https://ghat.example.com/livez", "ready": "https://ghat.example.com/readyz"},
   "identity": {
     "binding": "token_claims",
     "audience": "ghat",
@@ -61,7 +65,7 @@
       "id": "latest-runs",
       "kind": "summary",
       "title": {"en": "Latest runs", "zh_CN": "最近运行"},
-      "url": "https://…/internal/widgets/latest-runs",
+      "url": "https://ghat.example.com/internal/widgets/latest-runs",
       "required_permission": "ghat.runs:read",
       "size": "wide",
       "refresh_seconds": 60
@@ -70,7 +74,7 @@
       "id": "open-console",
       "kind": "link",
       "title": {"en": "Open tracker", "zh_CN": "打开 tracker"},
-      "url": "https://…/"
+      "url": "https://ghat.example.com/"
     }
   ],
   "feeds": [],
@@ -84,6 +88,37 @@
 - 权限名形如 `<app_id>.<resource>:<action>`；应用声明的权限是它**自己能判定**的权限。
 - 未知字段忽略；未知 `kind` 的 widget 跳过并在管理面标注，不报整页错误。
 - `schema_version` 变化才需要管理面发版；新增字段不算。
+- `source` 是公开仓库地址（私有应用可省略）；`license` 用 SPDX 标识符（如 `Apache-2.0`），
+  无法确定时写 `NOASSERTION`。
+
+### 3.1 版本号的兼容解析
+
+不同语言的 semver 实现有细微差异（前导 `v`、PEP 440 的 `dev`/`a`/`post`、构建元数据），
+管理面按一套**宽容归一化**解析，应用不必猜消费方用哪种规则：
+
+| 输入（应用可能给出） | 归一化后 | 说明 |
+|---|---|---|
+| `v1.2.3` | `1.2.3` | 去掉前导 `v`/`V` |
+| `1.0.0.dev1` | `1.0.0-dev1` | PEP 440 开发版 → semver 预发布 |
+| `1.0.0a1` / `1.0.0b1` / `1.0.0rc1` | `1.0.0-a1` / `-b1` / `-rc1` | 同上 |
+| `1.0.0.post1` | `1.0.0+post1` | 后发布版 → 构建元数据 |
+| `1.2` | 无效 | 三段式是下限，缺段即无效 |
+
+- 预发布低于同号正式版；数字型预发布标识按数值比较，字母型按 ASCII 比较；构建元数据不参与排序。
+- 归一化失败的 manifest 记为 `invalid`，管理面不渲染其卡片，但保留最后一份有效缓存。
+
+### 3.2 语言与区域
+
+- `languages` 用 BCP 47 规范大小写（`zh-CN`、`ar`、`fr`、`ru`、`es`），`en` 为源语言；
+  目录拼写里的下划线（`zh_CN`）会被归一化为 `zh-CN`。
+- **第一方应用**必须支持联合国六种工作语言（`en`/`zh-CN`/`ar`/`fr`/`ru`/`es`）；
+  **第三方应用**若声明 `widgets`，至少要支持 `en`，其余按实际能力声明。
+- 声明了 RTL 语言（`ar`、`fa`、`he`、`ur`）即视为 RTL 交互达标：页面的 `dir`、
+  逻辑属性布局、镜像图标由应用自己负责，管理面按声明信任。
+- **协商**：管理面在拉取 widget/feed 时发送 `Accept-Language: <console 语言>, en;q=0.8`；
+  应用必须在自己声明的语言里回答，并在响应头带 `Content-Language`。管理面发现回答的
+  语言不在 `languages` 里时，标记该卡片“语言未按声明提供”，而不是静默接受。
+- 管理面自己的页面始终按其 UI 语言渲染；它不把应用返回的文本再翻译一次。
 
 ## 4. 与管理面的交互
 
@@ -158,10 +193,22 @@
 - 拉取/推送都设超时与并发上限；失败不阻塞首页其它卡片。
 - 应用对管理面的请求做来源认证（服务令牌）与权限校验（该服务能读什么）。
 
+### 5.4 主题
+
+主题分三种情况，不能用一个要求覆盖：
+
+1. **管理面渲染的 `summary`/`link` 卡片**：样式完全归管理面，应用只给数据。
+2. **跳转出去的应用页面**：跨源无法强制样式。统一只能靠**共享设计系统**
+   `rhosocial-webui`（设计 token + 基础组件），第一方应用与管理面都用它。
+3. **`embed`（预留）**：启用时用 `postMessage` 做主题握手——管理面发送
+   `{type: "agentplane:theme", colorScheme, tokens}`，应用自行应用；跨源 iframe 之间
+   不存在别的样式通道。所有页面同时尊重 `prefers-color-scheme`。
+
 ## 6. 验证
 
-- **Manifest 校验**：JSON Schema + 语义检查（`app_id`、权限前缀、widget `kind`、
-  必填字段、URL 协议）。校验失败的应用在管理面标记为 `invalid`，不渲染其卡片。
+- **Manifest 校验**：JSON Schema + 语义检查（`app_id`、semver 归一化、`license`、
+  `languages`/`default_language` 一致、权限前缀、必填字段、URL 协议）。校验失败的
+  应用在管理面标记为 `invalid`，不渲染其卡片；未知 widget `kind` 不算校验失败。
 - **Conformance 测试**：框架提供一套用例（manifest 必需字段、健康探针语义、卡片形状、
   feed 幂等），应用可引入。
 - **Guard**：领域应用仓库引入框架的 guard 后，自动检查“四端同构”“无共享表”
