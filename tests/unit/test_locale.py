@@ -76,7 +76,7 @@ def test_the_tag_has_three_views() -> None:
 def test_names_come_from_the_builtins_then_the_catalogue() -> None:
     policy = _policy()
 
-    assert policy.name("zh-CN") == "中文"
+    assert policy.name("zh-CN") == "简体中文"
     assert policy.name("de") == "de"
 
 
@@ -87,7 +87,7 @@ def test_the_switcher_lists_the_un_languages_first() -> None:
 
     assert policy.languages() == (
         ("en", "English"),
-        ("zh-CN", "中文"),
+        ("zh-CN", "简体中文"),
         ("fr", "Français"),
         ("de", "Deutsch"),
     )

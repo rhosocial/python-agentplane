@@ -68,7 +68,7 @@ class LocalePolicy:
     #: Each language's own name; a catalogue may override it.
     NAMES = {
         "en": "English",
-        "zh-CN": "中文",
+        "zh-CN": "简体中文",
         "ar": "العربية",
         "fr": "Français",
         "ru": "Русский",

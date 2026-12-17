@@ -10,7 +10,6 @@ policy.
 
 from __future__ import annotations
 
-from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -41,14 +40,13 @@ class ConsoleLocales:
             for part in str(getattr(settings, "locales_extra", "")).split(",")
             if part.strip()
         ]
-        policy = LocalePolicy.discover(
+        return LocalePolicy.discover(
             [LOCALES_DIR, *extras],
             mode=str(getattr(settings, "locale_mode", "auto")),
             default=str(getattr(settings, "locale_default", "en")),
             fixed=str(getattr(settings, "locale", "en")),
             cookie=LOCALE_COOKIE,
         )
-        return replace(policy, labels={**policy.labels, "zh-CN": CHINESE_LABEL})
 
 
 class Translations:
