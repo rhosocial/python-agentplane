@@ -739,6 +739,83 @@
       "enabled": true,
       "bearerOnly": true,
       "protocol": "openid-connect"
+    },
+    {
+      "clientId": "opencode",
+      "surrogateAuthRequired": false,
+      "enabled": true,
+      "alwaysDisplayInConsole": false,
+      "clientAuthenticatorType": "client-secret",
+      "redirectUris": [
+        "http://127.0.0.1:*",
+        "http://localhost:*"
+      ],
+      "webOrigins": [
+        "+"
+      ],
+      "notBefore": 0,
+      "bearerOnly": false,
+      "consentRequired": false,
+      "standardFlowEnabled": true,
+      "implicitFlowEnabled": false,
+      "directAccessGrantsEnabled": true,
+      "serviceAccountsEnabled": false,
+      "publicClient": true,
+      "frontchannelLogout": false,
+      "protocol": "openid-connect",
+      "attributes": {
+        "realm_client": "false",
+        "backchannel.logout.session.required": "true",
+        "backchannel.logout.revoke.offline.tokens": "false"
+      },
+      "authenticationFlowBindingOverrides": {},
+      "fullScopeAllowed": true,
+      "nodeReRegistrationTimeout": -1,
+      "protocolMappers": [
+        {
+          "id": "452e2f82-8bbf-4d7b-b680-70406684310b",
+          "name": "aud - github-actions-tracker resource",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-audience-mapper",
+          "consentRequired": false,
+          "config": {
+            "id.token.claim": "false",
+            "access.token.claim": "true",
+            "introspection.token.claim": "true",
+            "included.custom.audience": "ghat",
+            "userinfo.token.claim": "false"
+          }
+        }
+      ],
+      "defaultClientScopes": [
+        "web-origins",
+        "profile",
+        "roles",
+        "basic",
+        "email"
+      ],
+      "optionalClientScopes": [
+        "ghat.runs:read",
+        "ghat.admin:admin",
+        "ghat.credentials:write",
+        "ghat.repos:read",
+        "user.groups:admin",
+        "ghat.runs:write",
+        "ghat.logs:read",
+        "ghat.webhooks:deliver",
+        "user.roles:write",
+        "ghat.delegated:read",
+        "user.audits:read",
+        "user.permissions:read",
+        "user.users:read",
+        "user.groups:read",
+        "offline_access",
+        "ghat.jobs:read",
+        "user.groups:write",
+        "ghat.status:read",
+        "user.users:write",
+        "ghat.repos:write"
+      ]
     }
   ]
 }
