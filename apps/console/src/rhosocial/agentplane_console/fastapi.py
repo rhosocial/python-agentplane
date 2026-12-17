@@ -33,7 +33,7 @@ PUBLIC_PATHS = frozenset({"/livez", "/healthz"})
 class SecurityHeaders:
     """The report-only content policy every page carries."""
 
-    HEADER = "Content-Security-Policy-Report-Only"
+    HEADER = "Content-Security-Policy"
     CSP = (
         "default-src 'self'; script-src 'self'; style-src 'self'; "
         "img-src 'self' data:; font-src 'self'; connect-src 'self'; "

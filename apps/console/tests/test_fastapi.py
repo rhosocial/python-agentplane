@@ -92,8 +92,8 @@ def test_an_administrator_sees_the_dashboard_and_the_policy() -> None:
 
     assert response.status_code == 200
     assert "Tracker" in response.text
-    assert "Content-Security-Policy-Report-Only" in response.headers
-    assert "script-src 'self'" in response.headers["Content-Security-Policy-Report-Only"]
+    assert "Content-Security-Policy" in response.headers
+    assert "script-src 'self'" in response.headers["Content-Security-Policy"]
 
 
 def test_a_role_change_needs_the_csrf_cookie() -> None:
