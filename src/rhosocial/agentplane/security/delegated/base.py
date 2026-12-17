@@ -85,6 +85,7 @@ EVENT_EXECUTED = "executed"
 EVENT_COMPLETED = "completed"
 EVENT_FAILED = "failed"
 EVENT_CANCELLED = "cancelled"
+EVENT_REVOKED = "revoked"
 EVENTS = (
     EVENT_CREATED,
     EVENT_VIEWED,
@@ -93,12 +94,45 @@ EVENTS = (
     EVENT_COMPLETED,
     EVENT_FAILED,
     EVENT_CANCELLED,
+    EVENT_REVOKED,
 )
 
 #: Execution is a separate window from the decision window.
 DEFAULT_GRANT_TTL_SECONDS = 600
 DEFAULT_RESULT_TTL_SECONDS = 120
 DEFAULT_MAX_EXECUTIONS = 1
+
+#: How a link's authority is obtained.
+#:
+#: ``once`` redeems a one-time token. ``session_window`` keeps the link usable
+#: for a bounded time, but every use needs an authenticated session belonging to
+#: the bound subject: the token only names the purpose, the identity authorises.
+MODE_ONCE = "once"
+MODE_SESSION_WINDOW = "session_window"
+MODES = (MODE_ONCE, MODE_SESSION_WINDOW)
+
+#: Why a ``claim_use`` was refused, and the state of a single use.
+USE_OK = "ok"
+USE_NOT_FOUND = "not_found"
+USE_WRONG_MODE = "wrong_mode"
+USE_EXPIRED = "expired"
+USE_REVOKED = "revoked"
+USE_SUBJECT_MISMATCH = "subject_mismatch"
+USE_EXHAUSTED = "exhausted"
+USE_REASONS = (
+    USE_OK,
+    USE_NOT_FOUND,
+    USE_WRONG_MODE,
+    USE_EXPIRED,
+    USE_REVOKED,
+    USE_SUBJECT_MISMATCH,
+    USE_EXHAUSTED,
+)
+USE_STARTED = "started"
+USE_COMPLETED = "completed"
+USE_FAILED = "failed"
+USE_STATES = (USE_STARTED, USE_COMPLETED, USE_FAILED)
+
 
 #: Reason risk levels, from "just explain" to "the person must weigh this".
 RISK_INFO = "info"
@@ -232,11 +266,16 @@ class DelegationReasons:
 
 @dataclass(frozen=True)
 class UsageEntry:
-    """A registered use of a one-time link.
+    """A registered use of a delegated link.
 
     Says how long a link lives, which action to forward to after verification,
     how to map identity into that action's parameters, and whether the redeemer
     must be the same subject the link was issued for.
+
+    ``mode`` decides where the authority comes from. ``once`` (the default)
+    redeems the token exactly once. ``session_window`` keeps the link usable
+    until it expires or is revoked, but every use must present the bound
+    subject's authenticated session; the token only names the purpose.
     """
 
     purpose: str
@@ -245,16 +284,23 @@ class UsageEntry:
     ttl_seconds: int = DEFAULT_TTL_SECONDS
     target: str = ""
     param_mapping: Mapping[str, str] = field(default_factory=dict)
-    subject_binding: bool = False
+    #: A delegated link always names the person it was issued to. Tests may
+    #: opt out to exercise framework mechanics; deployed purposes must not.
+    subject_binding: bool = True
+    #: ``once`` or ``session_window``.
+    mode: str = MODE_ONCE
+    #: For ``session_window``: how many uses the window allows. ``None`` means
+    #: unlimited within the window; the window itself is still bounded by TTL.
+    max_uses: int | None = None
     #: The closed reason vocabulary for this purpose, when it has one.
     reasons: ReasonPolicy | None = None
-    #: How long the approval may be executed after it is given.
+    #: How long the approval may be executed after it is given (``once`` only).
     grant_ttl_seconds: int = DEFAULT_GRANT_TTL_SECONDS
     #: What the requester may learn: nothing, the decision, or a one-time payload.
     result_mode: str = RESULT_NONE
     #: How long a payload result stays readable.
     result_ttl_seconds: int = DEFAULT_RESULT_TTL_SECONDS
-    #: How many times one approval may execute.
+    #: How many times one approval may execute (``once`` only).
     max_executions: int = DEFAULT_MAX_EXECUTIONS
 
     def __post_init__(self) -> None:
@@ -262,6 +308,21 @@ class UsageEntry:
             raise ValueError("usage purpose is required")
         if self.ttl_seconds <= 0:
             raise ValueError("usage ttl_seconds must be positive")
+        if self.mode not in MODES:
+            raise ValueError(f"unknown usage mode {self.mode!r}")
+        if self.mode == MODE_SESSION_WINDOW and not self.subject_binding:
+            raise ValueError("session_window links must bind a subject")
+        if self.max_uses is not None and self.max_uses < 1:
+            raise ValueError("usage max_uses must be at least 1 when set")
+        if self.mode == MODE_ONCE and self.max_uses is not None:
+            raise ValueError("max_uses belongs to session_window, not once")
+        if self.mode == MODE_SESSION_WINDOW:
+            if self.grant_ttl_seconds != DEFAULT_GRANT_TTL_SECONDS:
+                raise ValueError("session_window has no separate grant window")
+            if self.max_executions != DEFAULT_MAX_EXECUTIONS:
+                raise ValueError("session_window has no execution budget")
+            if self.result_mode != RESULT_NONE:
+                raise ValueError("session_window has no terminal result payload")
         if self.grant_ttl_seconds <= 0:
             raise ValueError("usage grant_ttl_seconds must be positive")
         if self.result_mode not in RESULT_MODES:
@@ -270,6 +331,34 @@ class UsageEntry:
             raise ValueError("usage result_ttl_seconds must be positive")
         if self.max_executions < 1:
             raise ValueError("usage max_executions must be at least 1")
+
+
+@dataclass(frozen=True)
+class UseClaim:
+    """The atomic answer to "may this use proceed right now?"."""
+
+    allowed: bool
+    reason: str
+    #: Uses left after this claim, or ``None`` when the window is unlimited.
+    remaining: int | None = None
+    #: Identifier of the use row created by an allowed claim.
+    use_id: int | None = None
+
+
+@dataclass(frozen=True)
+class LinkUse:
+    """One use of a ``session_window`` link."""
+
+    token: str
+    use_id: int
+    subject: str
+    action: str
+    params_digest: str
+    state: str
+    created_at: datetime
+    finished_at: datetime | None = None
+    error_code: str | None = None
+    error_message: str | None = None
 
 
 @dataclass(frozen=True)

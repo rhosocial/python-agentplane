@@ -107,6 +107,7 @@ def _usage() -> UsageEntry:
         purpose="update_card",
         ttl_seconds=60,
         target="card.update",
+        subject_binding=False,
         param_mapping={"who": "user", "card": "card"},
     )
 
@@ -117,6 +118,7 @@ def _payload_usage() -> UsageEntry:
         purpose="fetch_secret",
         ttl_seconds=60,
         target="secret.fetch",
+        subject_binding=False,
         param_mapping={"who": "user", "secret": "secret"},
         result_mode="payload",
     )

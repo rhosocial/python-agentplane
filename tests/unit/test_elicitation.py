@@ -34,7 +34,9 @@ from rhosocial.agentplane.security.delegated.store.async_ import (
 )
 from rhosocial.agentplane.shell.mcp.async_ import _SdkElicitation
 
-USAGE = UsageEntry(purpose="update_card", ttl_seconds=60, target="card.update")
+USAGE = UsageEntry(
+    purpose="update_card", ttl_seconds=60, target="card.update", subject_binding=False
+)
 MESSAGE = "Approve Rotate a token at https://web.example"
 LINK_URL = "https://web.example/auth/delegated/abc"
 

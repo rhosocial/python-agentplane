@@ -53,6 +53,8 @@ def _usage(**overrides) -> UsageEntry:
         "result_mode": RESULT_PAYLOAD,
         "result_ttl_seconds": 30,
         "max_executions": 1,
+        # These tests exercise the decision/execution mechanics, not binding.
+        "subject_binding": False,
     }
     values.update(overrides)
     return UsageEntry(**values)
@@ -253,14 +255,10 @@ async def test_the_status_tool_reports_the_bounded_view() -> None:
 
     clock = Clock()
     store = AsyncInMemoryDelegatedLinkStore(usages=(_usage(),), clock=clock)
-    link = await store.issue(
-        purpose="rotate-token", requester="agent-1", name="alice"
-    )
+    link = await store.issue(purpose="rotate-token", requester="agent-1", name="alice")
     action = AsyncLinkStatus(store)
 
-    unknown = await action.run(
-        ActionContext(input=DelegatedStateInput("nope"))
-    )
+    unknown = await action.run(ActionContext(input=DelegatedStateInput("nope")))
     assert unknown == {"token": "nope", "state": "unknown"}
 
     await store.decide(link.uuid, decision=DECISION_APPROVE, subject="alice")

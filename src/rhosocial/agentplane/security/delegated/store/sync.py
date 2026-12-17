@@ -28,6 +28,8 @@ from ..base import (
     EVENT_DECIDED,
     EVENT_EXECUTED,
     EVENT_FAILED,
+    EVENT_REVOKED,
+    MODE_SESSION_WINDOW,
     RESULT_PAYLOAD,
     STATE_APPROVED,
     STATE_CANCELLED,
@@ -37,13 +39,24 @@ from ..base import (
     STATE_EXPIRED,
     STATE_FAILED,
     STATE_PENDING,
+    USE_EXHAUSTED,
+    USE_EXPIRED,
+    USE_NOT_FOUND,
+    USE_OK,
+    USE_REVOKED,
+    USE_STARTED,
+    USE_STATES,
+    USE_SUBJECT_MISMATCH,
+    USE_WRONG_MODE,
     DecisionOutcome,
     DelegatedLink,
     Delegation,
     DelegationEvent,
     ExecutionOutcome,
     LinkStatus,
+    LinkUse,
     UsageEntry,
+    UseClaim,
     derive_state,
     params_digest,
     params_match,
@@ -112,6 +125,37 @@ class DelegatedLinkStore(Protocol):
     def events(self, token: str) -> tuple[DelegationEvent, ...]: ...
 
     def state(self, token: str) -> str | None: ...
+
+    def claim_use(
+        self,
+        token: str,
+        *,
+        subject: str,
+        action: str,
+        params_digest: str,
+    ) -> UseClaim:
+        """Atomically claim one use of a ``session_window`` link."""
+        ...
+
+    def record_use(
+        self,
+        token: str,
+        use_id: int,
+        *,
+        state: str,
+        error_code: str | None = None,
+        error_message: str | None = None,
+    ) -> None:
+        """Finish a use started by :meth:`claim_use` (completed or failed)."""
+        ...
+
+    def uses(self, token: str) -> tuple[LinkUse, ...]:
+        """Every use recorded for ``token``, oldest first."""
+        ...
+
+    def revoke(self, token: str) -> bool:
+        """Revoke a link so no further use can be claimed. ``True`` if changed."""
+        ...
 
     def record_elicitation(self, token: str, *, session: str) -> None:
         """Note that a URL elicitation for ``token`` went out on ``session``.
@@ -192,6 +236,12 @@ class InMemoryDelegatedLinkStore:
                 "state": STATE_PENDING,
                 "fields": dict(fields),
                 "reasons": reasons,
+                "mode": entry.mode,
+                "max_uses": entry.max_uses,
+                "uses": 0,
+                "use_seq": 0,
+                "use_records": [],
+                "revoked_at": None,
                 "result_mode": entry.result_mode,
                 "max_executions": entry.max_executions,
                 "executions": 0,
@@ -230,6 +280,12 @@ class InMemoryDelegatedLinkStore:
         with self._lock:
             rec = self._records.get(token)
             if rec is None:
+                return None
+            if rec.get("mode") == MODE_SESSION_WINDOW:
+                raise StateConflict(
+                    "a session_window link is used with a subject session, not a decision"
+                )
+            if rec.get("revoked_at") is not None:
                 return None
             entry = self._usages.get(rec["purpose"])
             if entry is None:
@@ -287,6 +343,10 @@ class InMemoryDelegatedLinkStore:
             rec = self._records.get(token)
             if rec is None:
                 return None
+            if rec.get("mode") == MODE_SESSION_WINDOW:
+                raise StateConflict(
+                    "a session_window link is used with a subject session, not an execution"
+                )
             entry = self._usages.get(rec["purpose"])
             if entry is None:
                 return None
@@ -470,6 +530,111 @@ class InMemoryDelegatedLinkStore:
         if rec["state"] == STATE_PENDING and rec["expires_at"] <= self._now():
             return STATE_EXPIRED
         return str(rec["state"])
+
+    def claim_use(
+        self,
+        token: str,
+        *,
+        subject: str,
+        action: str,
+        params_digest: str,
+    ) -> UseClaim:
+        """Atomically claim one use of a session-window link."""
+        with self._lock:
+            rec = self._records.get(token)
+            if rec is None:
+                return UseClaim(False, USE_NOT_FOUND)
+            if rec.get("mode") != MODE_SESSION_WINDOW:
+                return UseClaim(False, USE_WRONG_MODE)
+            if rec.get("revoked_at") is not None:
+                return UseClaim(False, USE_REVOKED)
+            if rec.get("state") != STATE_PENDING:
+                return UseClaim(False, USE_REVOKED)
+            if rec["expires_at"] <= self._now():
+                return UseClaim(False, USE_EXPIRED)
+            if not subject or subject != rec.get("subject"):
+                return UseClaim(False, USE_SUBJECT_MISMATCH)
+            max_uses = rec.get("max_uses")
+            used = int(rec.get("uses", 0))
+            if max_uses is not None and used >= max_uses:
+                return UseClaim(False, USE_EXHAUSTED, remaining=0)
+            rec["uses"] = used + 1
+            rec["use_seq"] = int(rec.get("use_seq", 0)) + 1
+            use_id = int(rec["use_seq"])
+            rec.setdefault("use_records", []).append(
+                {
+                    "use_id": use_id,
+                    "subject": subject,
+                    "action": action,
+                    "params_digest": params_digest,
+                    "state": USE_STARTED,
+                    "created_at": self._now(),
+                    "finished_at": None,
+                    "error_code": None,
+                    "error_message": None,
+                }
+            )
+            remaining = None if max_uses is None else max_uses - rec["uses"]
+            return UseClaim(True, USE_OK, remaining=remaining, use_id=use_id)
+
+    def record_use(
+        self,
+        token: str,
+        use_id: int,
+        *,
+        state: str,
+        error_code: str | None = None,
+        error_message: str | None = None,
+    ) -> None:
+        """Finish a claimed use, recording its outcome."""
+        if state not in USE_STATES or state == USE_STARTED:
+            raise ValidationError(
+                "use state must be completed or failed", details={"field": "state"}
+            )
+        with self._lock:
+            rec = self._records.get(token)
+            if rec is None:
+                return
+            for use in rec.get("use_records", []):
+                if use.get("use_id") != use_id:
+                    continue
+                use["state"] = state
+                use["finished_at"] = self._now()
+                use["error_code"] = error_code
+                if error_message is not None:
+                    use["error_message"] = str(error_message)[:ERROR_MESSAGE_LIMIT]
+                return
+
+    def uses(self, token: str) -> tuple[LinkUse, ...]:
+        """Every use recorded for a link, oldest first."""
+        rec = self._records.get(token)
+        if rec is None:
+            return ()
+        return tuple(
+            LinkUse(
+                token=token,
+                use_id=int(use["use_id"]),
+                subject=str(use["subject"]),
+                action=str(use["action"]),
+                params_digest=str(use["params_digest"]),
+                state=str(use["state"]),
+                created_at=use["created_at"],
+                finished_at=use.get("finished_at"),
+                error_code=use.get("error_code"),
+                error_message=use.get("error_message"),
+            )
+            for use in rec.get("use_records", [])
+        )
+
+    def revoke(self, token: str) -> bool:
+        """Revoke a link; no further use can be claimed."""
+        with self._lock:
+            rec = self._records.get(token)
+            if rec is None or rec.get("revoked_at") is not None:
+                return False
+            rec["revoked_at"] = self._now()
+            self._append(rec, EVENT_REVOKED)
+            return True
 
     def record_elicitation(self, token: str, *, session: str) -> None:
         """Remember which conversation was actually asked to present the link."""

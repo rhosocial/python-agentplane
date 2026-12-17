@@ -44,9 +44,7 @@ MULTI = ReasonPolicy(
             code="repository_not_registered",
             labels={"en": "This repository is not registered"},
         ),
-        "access_change": ReasonCode(
-            code="access_change", labels={"en": "Access needs to change"}
-        ),
+        "access_change": ReasonCode(code="access_change", labels={"en": "Access needs to change"}),
     },
     cardinality=ONE_OR_MORE,
     max_selected=1,
@@ -98,7 +96,7 @@ def test_a_valid_selection_keeps_its_order() -> None:
 
 def test_an_issued_link_carries_the_label_snapshot() -> None:
     store = InMemoryDelegatedLinkStore(base_url="https://web.example")
-    store.register_usage(UsageEntry(purpose="update_pat", reasons=CATALOGUE))
+    store.register_usage(UsageEntry(purpose="update_pat", reasons=CATALOGUE, subject_binding=False))
 
     link = store.issue(purpose="update_pat", reason_codes=["pat_expired"])
     delegation = store.check(link.uuid)
@@ -118,7 +116,7 @@ def test_an_issued_link_carries_the_label_snapshot() -> None:
 
 def test_a_purpose_without_a_vocabulary_accepts_no_reason() -> None:
     store = InMemoryDelegatedLinkStore()
-    store.register_usage(UsageEntry(purpose="open_settings"))
+    store.register_usage(UsageEntry(purpose="open_settings", subject_binding=False))
 
     assert store.issue(purpose="open_settings").uuid
 
@@ -143,9 +141,7 @@ def test_the_issue_input_separates_reasons_from_fields() -> None:
 def test_the_issue_input_refuses_a_bare_string_or_empty_codes() -> None:
     for raw in ("because", [""], [1]):
         with pytest.raises(ValidationError):
-            DelegatedIssueInput.from_protocol_data(
-                {"purpose": "manage_repos", "reason_codes": raw}
-            )
+            DelegatedIssueInput.from_protocol_data({"purpose": "manage_repos", "reason_codes": raw})
 
 
 async def test_the_async_store_snapshots_the_same_way() -> None:
@@ -154,10 +150,10 @@ async def test_the_async_store_snapshots_the_same_way() -> None:
     )
 
     store = AsyncInMemoryDelegatedLinkStore()
-    await store.register_usage(UsageEntry(purpose="update_pat", reasons=MULTI))
-    link = await store.issue(
-        purpose="update_pat", reason_codes=["access_change"]
+    await store.register_usage(
+        UsageEntry(purpose="update_pat", reasons=MULTI, subject_binding=False)
     )
+    link = await store.issue(purpose="update_pat", reason_codes=["access_change"])
 
     delegation = await store.check(link.uuid)
     assert delegation is not None

@@ -24,7 +24,9 @@ from rhosocial.agentplane.security.delegated.store.async_ import (
     AsyncInMemoryDelegatedLinkStore,
 )
 
-USAGE = UsageEntry(purpose="update_card", ttl_seconds=60, target="card.update")
+USAGE = UsageEntry(
+    purpose="update_card", ttl_seconds=60, target="card.update", subject_binding=False
+)
 
 
 class FakeClock:

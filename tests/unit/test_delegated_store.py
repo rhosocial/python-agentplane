@@ -11,7 +11,9 @@ from rhosocial.agentplane.security.delegated.store.async_ import (
 )
 from rhosocial.agentplane.security.delegated.store.sync import InMemoryDelegatedLinkStore
 
-USAGE = UsageEntry(purpose="update_card", ttl_seconds=60, target="card.update")
+USAGE = UsageEntry(
+    purpose="update_card", ttl_seconds=60, target="card.update", subject_binding=False
+)
 
 
 def _store() -> InMemoryDelegatedLinkStore:
