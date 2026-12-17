@@ -1,0 +1,14 @@
+{# src/rhosocial/agentplane/shell/web/templates/_delegated_messages.html
+   The sentences the page script shows for each server state.
+
+   They live in a <template>, not in the script, so the catalogue is the only
+   place copy exists: the script reads the rendered text and never contains a
+   human sentence of its own. Both delegated pages include this one block. #}
+<template data-delegated-messages>
+  <span data-state="approved">{{ gettext("Approved. The action can still be executed within its grant window.") }}</span>
+  <span data-state="denied">{{ gettext("Denied. Nothing was executed.") }}</span>
+  <span data-state="completed">{{ gettext("Done. The action was carried out.") }}</span>
+  <span data-state="failed">{{ gettext("The request could not be completed.") }}</span>
+  <span data-state="expired">{{ gettext("This link has expired. Ask for a fresh one.") }}</span>
+  <span data-state="invalid">{{ gettext("This link is invalid or was already used.") }}</span>
+</template>

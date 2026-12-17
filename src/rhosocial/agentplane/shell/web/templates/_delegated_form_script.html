@@ -1,0 +1,150 @@
+{# src/rhosocial/agentplane/shell/web/templates/_delegated_form_script.html
+   The one implementation of in-page submission for a delegated link.
+
+   Both pages include this block; nothing about a decision, the CSRF token, the
+   link's lifetime or the target lives here. The script only moves the server's
+   answer onto the page:
+
+   - a link is redeemed by the POST, so navigating afterwards would reopen a
+     consumed URL; the answer stays where it was asked for;
+   - the only navigation performed is a step-up redirect the server asked for;
+   - a `data-window` form is reusable: a completed use leaves it enabled, and
+     only expiry/invalidity locks the page;
+   - the copy comes from the rendered catalogue (`_delegated_messages.html`),
+     never from this file.
+
+   An application that needs more (redrawing a list, for example) listens for
+   the `delegated:settled` event this script dispatches on the form.
+#}
+<script>
+  (function () {
+    "use strict";
+    var forms = document.querySelectorAll("form[data-delegated-form]");
+    if (!forms.length || typeof window.fetch !== "function") { return; }
+
+    var messages = {};
+    var template = document.querySelector("template[data-delegated-messages]");
+    if (template) {
+      Array.prototype.forEach.call(
+        template.content.querySelectorAll("[data-state]"),
+        function (node) {
+          messages[node.getAttribute("data-state")] = node.textContent.trim();
+        }
+      );
+    }
+
+    /* A one-time page is spent by any terminal answer. A window page is spent
+     * only by expiry or invalidity: a completed use is just one use. */
+    var TERMINAL = ["approved", "denied", "completed", "failed", "expired", "invalid"];
+    var WINDOW_TERMINAL = ["expired", "invalid"];
+    var KIND = {
+      approved: "ok",
+      completed: "ok",
+      denied: "muted",
+      failed: "danger",
+      expired: "danger",
+      invalid: "danger"
+    };
+
+    function setBusy(form, busy) {
+      Array.prototype.forEach.call(
+        form.querySelectorAll("button, input, select, textarea"),
+        function (item) { item.disabled = busy; }
+      );
+    }
+
+    function show(form, text, kind) {
+      var slot = form.querySelector("[data-delegated-status]");
+      if (!slot) { return; }
+      slot.textContent = text || "";
+      if (kind) {
+        slot.setAttribute("data-kind", kind);
+      } else {
+        slot.removeAttribute("data-kind");
+      }
+      slot.hidden = !text;
+    }
+
+    function showResult(form, value) {
+      var slot = form.querySelector("[data-delegated-result]");
+      if (!slot || value === undefined || value === null) { return; }
+      slot.textContent = typeof value === "string" ? value : JSON.stringify(value, null, 2);
+      slot.hidden = false;
+    }
+
+    function settle(form, data) {
+      var message = data.error_message || messages[data.state] || messages.failed;
+      show(form, message, KIND[data.state] || "danger");
+      showResult(form, data.result);
+
+      var note = document.querySelector("[data-delegated-remaining]");
+      if (note && data.note) { note.textContent = data.note; }
+
+      var reusable = form.hasAttribute("data-window");
+      var terminal = reusable ? WINDOW_TERMINAL : TERMINAL;
+      if (terminal.indexOf(data.state) === -1) {
+        setBusy(form, false);
+      } else {
+        Array.prototype.forEach.call(
+          document.querySelectorAll("form[data-delegated-form]"),
+          function (item) {
+            item.setAttribute("data-delegated-settled", "yes");
+            setBusy(item, true);
+          }
+        );
+      }
+
+      /* Applications extend this by listening, not by copying the script. */
+      form.dispatchEvent(new CustomEvent("delegated:settled", {
+        bubbles: true,
+        detail: { state: data.state, answer: data }
+      }));
+    }
+
+    function submit(form, event) {
+      var body = new FormData(form);
+      var submitter = event && event.submitter;
+      if (submitter && submitter.name) {
+        /* A submit button's own name/value is not part of FormData. */
+        body.append(submitter.name, submitter.value);
+      }
+      setBusy(form, true);
+      show(form, "", null);
+      fetch(form.getAttribute("action"), {
+        method: "POST",
+        body: body,
+        credentials: "same-origin",
+        headers: {"Accept": "application/json", "X-Requested-With": "XMLHttpRequest"}
+      }).then(function (response) {
+        return response.json().catch(function () { return null; });
+      }).then(function (data) {
+        if (!data) {
+          show(form, messages.failed, "danger");
+          setBusy(form, false);
+          return;
+        }
+        if (data.redirect) {
+          /* Step-up is the one navigation the server may ask for. */
+          window.location.assign(data.redirect);
+          return;
+        }
+        settle(form, data);
+      }).catch(function () {
+        show(form, messages.failed, "danger");
+        setBusy(form, false);
+      });
+    }
+
+    function bind(form) {
+      if (form.getAttribute("data-delegated-bound") === "yes") { return; }
+      form.setAttribute("data-delegated-bound", "yes");
+      form.addEventListener("submit", function (event) {
+        event.preventDefault();
+        if (form.getAttribute("data-delegated-settled") === "yes") { return; }
+        submit(form, event);
+      });
+    }
+
+    Array.prototype.forEach.call(forms, bind);
+  })();
+</script>

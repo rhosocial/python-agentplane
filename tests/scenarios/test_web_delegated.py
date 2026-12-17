@@ -756,6 +756,94 @@ def test_the_page_follows_the_reading_direction() -> None:
     assert 'dir="ltr"' in _render_view("en")
 
 
+def _render_window(locale: str = "en", *, uses: int = 1, max_uses: int | None = 5) -> str:
+    from rhosocial.agentplane.shell.web.base import environment
+
+    return (
+        environment()
+        .get_template("delegated_window.html")
+        .render(
+            purpose="manage_access",
+            expires_at="2026-12-16 12:48 UTC",
+            fields={"repository": "alice/one"},
+            uses=uses,
+            max_uses=max_uses,
+            note="4 uses left",
+            form_path="/auth/delegated/window",
+            csrf_field="csrf_token",
+            csrf_token="csrf-value",
+            locale=locale,
+            message=None,
+            result=None,
+        )
+    )
+
+
+def test_the_window_page_answers_in_place_and_stays_reusable() -> None:
+    html = _render_window()
+
+    assert "data-delegated-form" in html
+    # The script treats a completed use as one use, not as the end of the page.
+    assert 'data-window="yes"' in html
+    assert "data-delegated-messages" in html
+    assert "data-delegated-status" in html
+    # The markup itself does not put the page in a terminal state: only the
+    # script does, when the server answers expired/invalid.
+    markup = html.split("<script>")[0]
+    assert "data-delegated-settled" not in markup
+
+
+def test_the_window_page_reports_the_link_fields_instead_of_asking() -> None:
+    html = _render_window()
+
+    # The link named the repository; the page reports it as context.
+    assert "<dt>repository</dt>" in html
+    assert "alice/one" in html
+    # Nothing on this page names a destination: the CSRF field is the only input.
+    assert html.count("<input") == 1
+    assert '<input name="repository"' not in html
+    assert 'name="operation"' not in html
+
+
+def test_the_window_sentence_states_its_use_budget() -> None:
+    html = _render_window(uses=2, max_uses=5)
+
+    assert "It allows 5 uses; 2 used so far." in html
+
+
+def test_both_pages_share_one_script_and_one_set_of_messages() -> None:
+    view = _render_view()
+    window = _render_window()
+
+    def script(html: str) -> str:
+        start = html.index("<script>")
+        return html[start : html.index("</script>", start)]
+
+    # One implementation of the submission, not one per page.
+    assert script(view) == script(window)
+    body = script(view)
+    assert "WINDOW_TERMINAL" in body
+    assert body.count("form[data-delegated-form]") >= 1
+    # Navigation is the step-up redirect only.
+    assert body.count("location.assign") == 1
+    # Applications extend it by listening to the event it dispatches.
+    assert "delegated:settled" in body
+    # Both pages read their sentences from the same rendered block.
+    assert view.count("<template data-delegated-messages>") == 1
+    assert window.count("<template data-delegated-messages>") == 1
+
+
+def test_the_script_carries_no_human_copy() -> None:
+    html = _render_view()
+    script = html[html.index("<script>") : html.index("</script>")]
+
+    for sentence in ("Done.", "The request could not be completed.", "This link has expired"):
+        assert sentence not in script
+    # The catalogue is where those sentences belong.
+    assert "Done. The action was carried out." in html
+    assert "The request could not be completed." in html
+
+
 @pytest.mark.parametrize(
     "state",
     ["approved", "denied", "completed", "failed", "expired", "invalid"],

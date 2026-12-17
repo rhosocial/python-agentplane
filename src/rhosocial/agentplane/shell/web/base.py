@@ -40,13 +40,22 @@ def environment(templates_dir: Path | None = None) -> _Environment:
 
     Jinja2 is imported lazily so that importing the framework never requires
     the ``web`` extra.
+
+    The i18n extension is installed with **null translations**: every template
+    may call ``gettext`` and gets the English source string, so the framework's
+    own pages are translatable without shipping catalogues. An application that
+    installs real translations on its own environment overrides that, and the
+    framework templates it renders are translated with it.
     """
     from jinja2 import Environment, FileSystemLoader, select_autoescape
 
-    return Environment(
+    environment = Environment(
         loader=FileSystemLoader(str(templates_dir or TEMPLATES_DIR)),
         autoescape=select_autoescape(["html"]),
+        extensions=["jinja2.ext.i18n"],
     )
+    environment.install_null_translations(newstyle=True)
+    return environment
 
 
 def render_page(
