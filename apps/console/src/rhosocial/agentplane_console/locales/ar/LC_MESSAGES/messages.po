@@ -94,3 +94,42 @@ msgstr "تعذّر عرض الصفحة."
 msgid "Main"
 msgstr "التنقل الرئيسي"
 
+
+msgid "Accounts"
+msgstr "الحسابات"
+
+msgid "Account"
+msgstr "الحساب"
+
+msgid "Status"
+msgstr "الحالة"
+
+msgid "Enabled"
+msgstr "ممكّن"
+
+msgid "Disabled"
+msgstr "معطّل"
+
+msgid "Enable"
+msgstr "تمكين"
+
+msgid "Disable"
+msgstr "تعطيل"
+
+msgid "Realm roles"
+msgstr "أدوار النطاق"
+
+msgid "No accounts yet."
+msgstr "لا توجد حسابات بعد."
+
+msgid "Identity administration is not configured."
+msgstr "لم تتم تهيئة إدارة الهوية."
+
+msgid "Search"
+msgstr "بحث"
+
+msgid "Highlights"
+msgstr "أبرز النقاط"
+
+msgid "No items."
+msgstr "لا توجد عناصر."

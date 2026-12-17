@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import time
 from dataclasses import dataclass
+from typing import Any
 
 import httpx
 
@@ -21,7 +22,12 @@ from rhosocial.agentplane.registry import AppManifest, ManifestError
 
 @dataclass(frozen=True)
 class AppCard:
-    """One application, as the catalogue and the dashboard show it."""
+    """One application, as the catalogue and the dashboard show it.
+
+    ``widgets`` carries the declarations the dashboard can render (unsupported
+    kinds are already dropped by ``AppManifest.supported_widgets``); ``web`` is
+    where a card sends the operator who wants the application itself.
+    """
 
     url: str
     app_id: str = ""
@@ -29,7 +35,8 @@ class AppCard:
     version: str = ""
     languages: tuple[str, ...] = ()
     permissions: int = 0
-    widgets: int = 0
+    widgets: tuple[Any, ...] = ()
+    web: str = ""
     source: str = ""
     license: str = ""
     error: str = ""
@@ -107,7 +114,8 @@ class AppRegistry:
             version=str(manifest.version),
             languages=manifest.languages,
             permissions=len(manifest.permissions),
-            widgets=len(manifest.supported_widgets),
+            widgets=manifest.supported_widgets,
+            web=manifest.entry_points.get("web", ""),
             source=manifest.source,
             license=manifest.license,
         )

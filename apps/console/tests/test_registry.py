@@ -25,7 +25,33 @@ DOCUMENT = {
     "health": {"live": "https://good.example/livez"},
     "identity": {"binding": "token_claims"},
     "permissions": [{"name": "ghat.runs:read", "label": {"en": "Read runs"}}],
-    "widgets": [{"id": "open", "kind": "link", "url": "https://good.example/"}],
+    "widgets": [
+        {
+            "id": "open",
+            "kind": "link",
+            "title": {"en": "Open tracker"},
+            "url": "https://good.example/",
+        },
+        {
+            "id": "live",
+            "kind": "embed",
+            "title": {"en": "Embedded view"},
+            "url": "https://good.example/embed",
+        },
+        {
+            "id": "scorecard",
+            "kind": "scorecard",
+            "title": {"en": "A newer console"},
+            "url": "https://good.example/scorecard",
+        },
+        {
+            "id": "latest-runs",
+            "kind": "summary",
+            "title": {"en": "Latest runs"},
+            "url": "https://good.example/widgets/latest-runs",
+            "required_permission": "ghat.runs:read",
+        },
+    ],
     "feeds": [],
     "capabilities": {},
 }
@@ -58,8 +84,21 @@ async def test_a_good_manifest_becomes_a_card() -> None:
         "1.0.0-dev1",
     )
     assert card.permissions == 1
-    assert card.widgets == 1
     assert card.languages == ("en", "zh-CN")
+
+
+async def test_the_card_carries_the_web_entry_point_and_the_renderable_widgets() -> None:
+    registry = AppRegistry(
+        ("https://good.example",), client=httpx.AsyncClient(transport=_transport())
+    )
+
+    (card,) = await registry.cards()
+
+    assert card.web == "https://good.example/"
+    # The dashboard's order is the manifest's order; ``embed`` is reserved and an
+    # unknown kind belongs to a newer console, so neither reaches a page here.
+    assert [widget.id for widget in card.widgets] == ["open", "latest-runs"]
+    assert [widget.kind for widget in card.widgets] == ["link", "summary"]
 
 
 async def test_a_missing_application_is_a_card_with_an_error() -> None:

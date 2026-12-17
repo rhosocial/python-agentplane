@@ -85,6 +85,10 @@ class ConsoleCommand:
         )
         from rhosocial.user.schema import create_all_async
 
+        # Importing the org service also registers the audit model as a DDL
+        # source; without it a fresh database would have no audit_log table.
+        from .org import UserDirectory  # noqa: F401
+
         config = PostgresConnectionConfig(
             host=settings.db_host,
             port=settings.db_port,

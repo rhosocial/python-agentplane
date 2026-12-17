@@ -23,6 +23,7 @@ from rhosocial.agentplane.shell.web.base import Page
 from .i18n import DEFAULT_LOCALE, LANGUAGES, Translations
 from .registry import AppRegistry
 from .settings import ConsoleSettings
+from .widgets import WidgetService
 
 TEMPLATES_DIR = Path(__file__).resolve().parent / "templates"
 
@@ -36,10 +37,14 @@ class ConsolePages:
         *,
         directory: Any = None,
         registry: AppRegistry | None = None,
+        widgets: WidgetService | None = None,
+        identity: Any = None,
         csrf: CsrfConfig | None = None,
     ) -> None:
         self.settings = settings
         self.directory = directory
+        self.identity = identity
+        self.widgets = widgets or WidgetService()
         self.registry = registry or AppRegistry(settings.apps, ttl_seconds=settings.cache_seconds)
         self.csrf = csrf or CsrfConfig(secure=bool(settings.issuer))
         self._environments: dict[str, Any] = {}
@@ -71,16 +76,32 @@ class ConsolePages:
 
     # --- pages --------------------------------------------------------------
 
-    async def dashboard(self, principal: Principal | None, *, locale: str, url: str) -> Page:
+    async def dashboard(
+        self,
+        principal: Principal | None,
+        *,
+        locale: str,
+        url: str,
+        token: str = "",
+    ) -> Page:
         refused = self.refuse(principal, url)
         if refused is not None:
             return refused
+        cards = await self.registry.cards()
+        highlights = await self.widgets.cards(
+            cards,
+            locale=locale,
+            token=token,
+            scopes=getattr(principal, "scopes", frozenset()) if principal else frozenset(),
+        )
         return self.render(
             "index.html",
             locale=locale,
+            active="/",
             next_path="/",
             counts=await self.counts(),
-            cards=await self.registry.cards(),
+            cards=cards,
+            highlights=highlights,
         )
 
     async def applications(self, principal: Principal | None, *, locale: str, url: str) -> Page:
@@ -90,6 +111,7 @@ class ConsolePages:
         return self.render(
             "apps.html",
             locale=locale,
+            active="/apps",
             next_path="/apps",
             cards=await self.registry.cards(),
         )
@@ -102,6 +124,7 @@ class ConsolePages:
         return self.render(
             "users.html",
             locale=locale,
+            active="/users",
             next_path="/users",
             users=rows,
             roles=roles,
@@ -115,6 +138,7 @@ class ConsolePages:
         return self.render(
             "roles.html",
             locale=locale,
+            active="/roles",
             next_path="/roles",
             roles=rows,
         )
@@ -138,11 +162,147 @@ class ConsolePages:
         role = form.get("role", "")
         if self.directory is None or not role:
             return Page(body="", status=303, headers={"Location": "/users"})
-        if form.get("action") == "revoke":
+        revoke = form.get("action") == "revoke"
+        if revoke:
             await self.directory.revoke(user_id, role)
         else:
             await self.directory.assign(user_id, role)
+        audit = getattr(self.directory, "audit", None)
+        if audit is not None:
+            await audit(
+                actor_subject=getattr(principal, "subject", None),
+                action="role.revoke" if revoke else "role.assign",
+                entity_type="user_role",
+                entity_id=f"{user_id}:{role}",
+                fallback_path=self.settings.audit_fallback or None,
+            )
         return Page(body="", status=303, headers={"Location": "/users"})
+
+    async def accounts(
+        self,
+        principal: Principal | None,
+        *,
+        locale: str,
+        url: str,
+        search: str = "",
+    ) -> Page:
+        """The Keycloak accounts, when administration is configured."""
+        refused = self.refuse(principal, url)
+        if refused is not None:
+            return refused
+        if self.identity is None:
+            return self.render(
+                "accounts.html",
+                locale=locale,
+                active="/accounts",
+                next_path="/accounts",
+                identity_ready=False,
+                users=(),
+                roles=(),
+                search=search,
+            )
+        try:
+            users = await self.identity.users(search)
+            roles = await self.identity.roles()
+        except Exception as exc:  # noqa: BLE001 - the page reports the failure
+            return self.render(
+                "accounts.html",
+                locale=locale,
+                active="/accounts",
+                next_path="/accounts",
+                identity_ready=True,
+                users=(),
+                roles=(),
+                search=search,
+                error=str(exc)[:240],
+            )
+        return self.render(
+            "accounts.html",
+            locale=locale,
+            next_path="/accounts",
+            identity_ready=True,
+            users=users,
+            roles=roles,
+            search=search,
+        )
+
+    async def set_account_enabled(
+        self,
+        user_id: str,
+        *,
+        principal: Principal | None,
+        form: dict[str, str],
+        csrf_cookie: str | None,
+        locale: str,
+        url: str,
+    ) -> Page:
+        refused = self.refuse(principal, url)
+        if refused is not None:
+            return refused
+        if not check(self.csrf, method="POST", cookie=csrf_cookie, form=form):
+            return Page(body="CSRF token missing or mismatched.", status=403)
+        if self.identity is None:
+            return Page(body="", status=303, headers={"Location": "/accounts"})
+        enabled = form.get("enabled") == "yes"
+        await self.identity.set_enabled(user_id, enabled)
+        await self.audit(
+            principal,
+            action="account.enable" if enabled else "account.disable",
+            entity_type="account",
+            entity_id=user_id,
+        )
+        return Page(body="", status=303, headers={"Location": "/accounts"})
+
+    async def set_account_role(
+        self,
+        user_id: str,
+        *,
+        principal: Principal | None,
+        form: dict[str, str],
+        csrf_cookie: str | None,
+        locale: str,
+        url: str,
+    ) -> Page:
+        refused = self.refuse(principal, url)
+        if refused is not None:
+            return refused
+        if not check(self.csrf, method="POST", cookie=csrf_cookie, form=form):
+            return Page(body="CSRF token missing or mismatched.", status=403)
+        role = form.get("role", "")
+        if self.identity is None or not role:
+            return Page(body="", status=303, headers={"Location": "/accounts"})
+        revoke = form.get("action") == "revoke"
+        if revoke:
+            await self.identity.revoke_role(user_id, role)
+        else:
+            await self.identity.grant_role(user_id, role)
+        await self.audit(
+            principal,
+            action="account.role.revoke" if revoke else "account.role.grant",
+            entity_type="account",
+            entity_id=f"{user_id}:{role}",
+        )
+        return Page(body="", status=303, headers={"Location": "/accounts"})
+
+    async def audit(
+        self,
+        principal: Principal | None,
+        *,
+        action: str,
+        entity_type: str,
+        entity_id: str,
+    ) -> None:
+        """Record one operator action through the identity database."""
+        recorder = getattr(self.directory, "audit", None)
+        if recorder is None:
+            return
+        await recorder(
+            actor_subject=getattr(principal, "subject", None),
+            action=action,
+            entity_type=entity_type,
+            entity_id=entity_id,
+            fallback_path=self.settings.audit_fallback or None,
+        )
 
     # --- values -------------------------------------------------------------
 

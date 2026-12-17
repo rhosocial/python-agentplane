@@ -38,6 +38,16 @@ class ConsoleSettings:
     host: str = "127.0.0.1"
     port: int = 8090
 
+    #: Keycloak administration (accounts, realm roles). Empty means the
+    #: console shows the pages but cannot change an account.
+    kc_admin_client_id: str = ""
+    kc_admin_client_secret: str = ""
+    kc_realm: str = ""
+    kc_base_url: str = ""
+
+    #: Where an audit row goes when the database refuses it (append-only JSONL).
+    audit_fallback: str = ""
+
     #: The identity database, shared with the user app (unified domain).
     db_host: str = "localhost"
     db_port: int = 5432
@@ -58,6 +68,11 @@ class ConsoleSettings:
             admin_scope=os.getenv("CONSOLE_ADMIN_SCOPE", "console.admin:admin"),
             admin_role=os.getenv("CONSOLE_ADMIN_ROLE", "console-admin"),
             apps=cls._urls(os.getenv("CONSOLE_APPS", "")),
+            kc_admin_client_id=os.getenv("CONSOLE_KEYCLOAK_CLIENT_ID", ""),
+            kc_admin_client_secret=os.getenv("CONSOLE_KEYCLOAK_CLIENT_SECRET", ""),
+            kc_realm=os.getenv("CONSOLE_KEYCLOAK_REALM", ""),
+            kc_base_url=os.getenv("CONSOLE_KEYCLOAK_URL", ""),
+            audit_fallback=os.getenv("CONSOLE_AUDIT_FALLBACK", ""),
             cache_seconds=int(os.getenv("CONSOLE_APP_CACHE_SECONDS", "60")),
             host=os.getenv("CONSOLE_HOST", "127.0.0.1"),
             port=int(os.getenv("CONSOLE_PORT", "8090")),
@@ -69,6 +84,17 @@ class ConsoleSettings:
             db_sslmode=os.getenv("CONSOLE_DB_SSLMODE", os.getenv("USER_DB_SSLMODE", "prefer")),
             db_schema=os.getenv("CONSOLE_DB_SCHEMA", os.getenv("USER_DB_SCHEMA", "public")),
         )
+
+    def keycloak(self) -> tuple[str, str]:
+        """(base URL, realm): the explicit values, or what the issuer names."""
+        base, realm = self.kc_base_url.rstrip("/"), self.kc_realm
+        if not base or not realm:
+            marker = "/realms/"
+            if marker in self.issuer:
+                prefix, _, suffix = self.issuer.partition(marker)
+                base = base or prefix
+                realm = realm or suffix.split("/", 1)[0]
+        return base, realm
 
     @staticmethod
     def _urls(raw: str) -> tuple[str, ...]:

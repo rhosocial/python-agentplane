@@ -52,7 +52,7 @@ class _Registry:
                 version="1.0.0",
                 languages=("en",),
                 permissions=3,
-                widgets=1,
+                widgets=(),
             ),
         )
 

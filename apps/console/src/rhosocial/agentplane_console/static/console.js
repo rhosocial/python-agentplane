@@ -15,4 +15,24 @@
       window.location.assign(select.value);
     }
   });
+
+  // Every instant is a UTC <time datetime>; show the reader's zone.
+  var locale = document.documentElement.getAttribute("lang") || "en";
+  var format;
+  try {
+    format = new Intl.DateTimeFormat(locale, {
+      year: "numeric", month: "short", day: "2-digit",
+      hour: "2-digit", minute: "2-digit", timeZoneName: "short"
+    });
+  } catch (error) {
+    format = null;
+  }
+  if (format) {
+    Array.prototype.forEach.call(document.querySelectorAll("time[datetime]"), function (node) {
+      var at = new Date(node.getAttribute("datetime"));
+      if (isNaN(at.getTime())) { return; }
+      node.textContent = format.format(at);
+      node.title = at.toISOString();
+    });
+  }
 })();

@@ -94,3 +94,42 @@ msgstr "页面无法显示。"
 msgid "Main"
 msgstr "主导航"
 
+
+msgid "Accounts"
+msgstr "账户"
+
+msgid "Account"
+msgstr "账户"
+
+msgid "Status"
+msgstr "状态"
+
+msgid "Enabled"
+msgstr "已启用"
+
+msgid "Disabled"
+msgstr "已禁用"
+
+msgid "Enable"
+msgstr "启用"
+
+msgid "Disable"
+msgstr "禁用"
+
+msgid "Realm roles"
+msgstr "领域角色"
+
+msgid "No accounts yet."
+msgstr "暂无账户。"
+
+msgid "Identity administration is not configured."
+msgstr "身份管理尚未配置。"
+
+msgid "Search"
+msgstr "搜索"
+
+msgid "Highlights"
+msgstr "要点"
+
+msgid "No items."
+msgstr "暂无条目。"

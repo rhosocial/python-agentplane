@@ -10,11 +10,14 @@ does not install, hence the source root on ``sys.path``.
 
 from __future__ import annotations
 
+import json
 import sys
 from collections.abc import AsyncIterator
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
+import pytest
 import pytest_asyncio
 
 _CONSOLE_SRC = Path(__file__).resolve().parents[1] / "src"
@@ -33,6 +36,7 @@ from rhosocial.agentplane_console.org import (  # noqa: E402
     UserDirectory,
     UserRow,
 )
+from rhosocial.user.audit.models import AsyncAuditLog  # noqa: E402
 from rhosocial.user.identity.federation import AsyncExternalIdentity  # noqa: E402
 from rhosocial.user.identity.models import AsyncUser  # noqa: E402
 from rhosocial.user.rbac.models import (  # noqa: E402
@@ -189,3 +193,77 @@ async def test_a_call_restores_the_models_binding(backend: Any, seeded: dict[str
             model.__backend__ = backend
 
     assert restored == [None] * len(UserDirectory.MODELS)
+
+
+async def test_assign_then_audit_records_the_actor(backend: Any, seeded: dict[str, int]) -> None:
+    directory = UserDirectory(backend)
+
+    assert await directory.assign(seeded["bob"], "viewer") is True
+    await directory.audit(
+        actor_subject="subject-alice",
+        action="granted",
+        entity_type="user_role",
+        entity_id=str(seeded["bob"]),
+        after={"role": "viewer"},
+    )
+
+    rows = await AsyncAuditLog.query().all()
+    assert len(rows) == 1
+    row = rows[0]
+    assert (row.action, row.entity_type, row.entity_id) == (
+        "granted",
+        "user_role",
+        str(seeded["bob"]),
+    )
+    assert row.actor_user_id == seeded["alice"]
+    assert json.loads(row.after_json or "null") == {"role": "viewer"}
+
+
+async def test_audit_with_an_unknown_actor_stores_no_account(
+    backend: Any, seeded: dict[str, int]
+) -> None:
+    await UserDirectory(backend).audit(
+        actor_subject="subject-absent",
+        action="created",
+        entity_type="user",
+        entity_id="999",
+    )
+
+    rows = await AsyncAuditLog.query().all()
+    assert len(rows) == 1
+    assert rows[0].actor_user_id is None
+    assert rows[0].entity_id == "999"
+
+
+async def test_a_failing_audit_write_lands_in_the_fallback(
+    backend: Any,
+    seeded: dict[str, int],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    async def refuse(**_kwargs: Any) -> None:
+        raise RuntimeError("the audit store is unavailable")
+
+    monkeypatch.setattr(AsyncAuditLog, "record", classmethod(refuse))
+
+    path = tmp_path / "audit" / "fallback.jsonl"
+    await UserDirectory(backend).audit(
+        actor_subject="subject-alice",
+        action="revoked",
+        entity_type="user_role",
+        entity_id=str(seeded["alice"]),
+        before={"role": "admin"},
+        fallback_path=str(path),
+    )
+
+    assert await AsyncAuditLog.query().count() == 0
+    lines = path.read_text(encoding="utf-8").splitlines()
+    assert len(lines) == 1
+    entry = json.loads(lines[0])
+    assert entry["actor_subject"] == "subject-alice"
+    assert entry["action"] == "revoked"
+    assert entry["entity_type"] == "user_role"
+    assert entry["entity_id"] == str(seeded["alice"])
+    assert entry["before"] == {"role": "admin"}
+    assert entry["after"] is None
+    assert datetime.fromisoformat(entry["occurred_at"]).tzinfo is not None

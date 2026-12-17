@@ -65,12 +65,44 @@ class FastApiConsole:
         *,
         directory: Any = None,
         registry: AppRegistry | None = None,
+        identity: Any = None,
         identity_resolver: Any = None,
         csrf: Any = None,
     ) -> None:
         self.settings = settings
-        self.pages = ConsolePages(settings, directory=directory, registry=registry, csrf=csrf)
+        self.identity = identity if identity is not None else self._admin_client()
+        self.pages = ConsolePages(
+            settings,
+            directory=directory,
+            registry=registry,
+            identity=self.identity,
+            csrf=csrf,
+        )
         self._resolve = identity_resolver or self._session_resolver()
+
+    def _admin_client(self) -> Any:
+        """The Keycloak administration client, when the deployment configured one."""
+        if not (self.settings.kc_admin_client_id and self.settings.kc_admin_client_secret):
+            return None
+        base, realm = self.settings.keycloak()
+        if not base or not realm:
+            return None
+        from .identity import KeycloakAdmin
+
+        return KeycloakAdmin(
+            base_url=base,
+            realm=realm,
+            client_id=self.settings.kc_admin_client_id,
+            client_secret=self.settings.kc_admin_client_secret,
+        )
+
+    def token(self, request: Any) -> str:
+        """The caller's bearer token: explicit header first, then the cookie."""
+        header = str(request.headers.get("authorization", "") or "")
+        scheme, _, value = header.partition(" ")
+        if scheme.lower() == "bearer" and value.strip():
+            return value.strip()
+        return str(request.cookies.get(self.settings.cookie_name) or "")
 
     def _session_resolver(self) -> Any:
         """The production resolver: verify the user app's cookie locally."""
@@ -136,6 +168,7 @@ class FastApiConsole:
                     request.state.principal,
                     locale=request.state.locale,
                     url=str(request.url),
+                    token=self.token(request),
                 )
             )
 
@@ -164,6 +197,45 @@ class FastApiConsole:
             return self.respond(
                 await self.pages.roles(
                     request.state.principal,
+                    locale=request.state.locale,
+                    url=str(request.url),
+                )
+            )
+
+        @app.get("/accounts", response_class=HTMLResponse)
+        async def accounts(request: Request) -> Any:
+            return self.respond(
+                await self.pages.accounts(
+                    request.state.principal,
+                    locale=request.state.locale,
+                    url=str(request.url),
+                    search=str(request.query_params.get("search") or ""),
+                )
+            )
+
+        @app.post("/accounts/{user_id}/enabled")
+        async def account_enabled(user_id: str, request: Request) -> Any:
+            form = await request.form()
+            return self.respond(
+                await self.pages.set_account_enabled(
+                    user_id,
+                    principal=request.state.principal,
+                    form={key: str(value) for key, value in form.items()},
+                    csrf_cookie=request.cookies.get(self.pages.csrf.cookie_name),
+                    locale=request.state.locale,
+                    url=str(request.url),
+                )
+            )
+
+        @app.post("/accounts/{user_id}/roles")
+        async def account_role(user_id: str, request: Request) -> Any:
+            form = await request.form()
+            return self.respond(
+                await self.pages.set_account_role(
+                    user_id,
+                    principal=request.state.principal,
+                    form={key: str(value) for key, value in form.items()},
+                    csrf_cookie=request.cookies.get(self.pages.csrf.cookie_name),
                     locale=request.state.locale,
                     url=str(request.url),
                 )

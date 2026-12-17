@@ -94,3 +94,42 @@ msgstr "Не удалось показать страницу."
 msgid "Main"
 msgstr "Основная навигация"
 
+
+msgid "Accounts"
+msgstr "Учётные записи"
+
+msgid "Account"
+msgstr "Учётная запись"
+
+msgid "Status"
+msgstr "Состояние"
+
+msgid "Enabled"
+msgstr "Включено"
+
+msgid "Disabled"
+msgstr "Отключено"
+
+msgid "Enable"
+msgstr "Включить"
+
+msgid "Disable"
+msgstr "Отключить"
+
+msgid "Realm roles"
+msgstr "Роли области"
+
+msgid "No accounts yet."
+msgstr "Учётных записей пока нет."
+
+msgid "Identity administration is not configured."
+msgstr "Управление идентификацией не настроено."
+
+msgid "Search"
+msgstr "Поиск"
+
+msgid "Highlights"
+msgstr "Главное"
+
+msgid "No items."
+msgstr "Нет элементов."

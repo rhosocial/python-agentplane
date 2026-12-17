@@ -1,0 +1,60 @@
+{% extends "base.html" %}
+{% block title %}{{ gettext("Accounts") }}{% endblock %}
+{% block content %}
+{% if not identity_ready %}
+<p class="empty">{{ gettext("Identity administration is not configured.") }}</p>
+{% else %}
+<form method="get" action="/accounts" class="inline search">
+  <input name="search" value="{{ search }}" placeholder="{{ gettext('Search') }}" aria-label="{{ gettext('Search') }}">
+  <button class="button" type="submit">{{ gettext("Search") }}</button>
+</form>
+{% if users %}
+<table class="table">
+  <thead>
+    <tr>
+      <th>{{ gettext("Account") }}</th>
+      <th>{{ gettext("Status") }}</th>
+      <th>{{ gettext("Realm roles") }}</th>
+      <th>{{ gettext("Role") }}</th>
+    </tr>
+  </thead>
+  <tbody>
+    {% for user in users %}
+    <tr>
+      <td>
+        <b>{{ user.username }}</b>
+        <div class="muted">{{ user.email }}</div>
+      </td>
+      <td>
+        {% if user.enabled %}{{ gettext("Enabled") }}{% else %}<span class="error">{{ gettext("Disabled") }}</span>{% endif %}
+        <form method="post" action="/accounts/{{ user.id }}/enabled" class="inline">
+          <input type="hidden" name="{{ csrf_field }}" value="{{ csrf_token }}">
+          {% if user.enabled %}
+          <button class="button danger" name="enabled" value="no">{{ gettext("Disable") }}</button>
+          {% else %}
+          <button class="button" name="enabled" value="yes">{{ gettext("Enable") }}</button>
+          {% endif %}
+        </form>
+      </td>
+      <td>
+        {% for role in user.roles %}<span class="tag">{{ role }}</span>{% else %}<span class="muted">—</span>{% endfor %}
+      </td>
+      <td>
+        <form method="post" action="/accounts/{{ user.id }}/roles" class="inline">
+          <input type="hidden" name="{{ csrf_field }}" value="{{ csrf_token }}">
+          <select name="role" aria-label="{{ gettext('Role') }}">
+            {% for role in roles %}<option value="{{ role.name }}">{{ role.name }}</option>{% endfor %}
+          </select>
+          <button class="button" name="action" value="grant">{{ gettext("Assign") }}</button>
+          <button class="button danger" name="action" value="revoke">{{ gettext("Revoke") }}</button>
+        </form>
+      </td>
+    </tr>
+    {% endfor %}
+  </tbody>
+</table>
+{% else %}
+<p class="empty">{{ gettext("No accounts yet.") }}</p>
+{% endif %}
+{% endif %}
+{% endblock %}

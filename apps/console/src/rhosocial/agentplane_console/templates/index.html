@@ -1,5 +1,33 @@
 {% extends "base.html" %}
-{% block title %}{{ gettext("Dashboard") }}{% endblock %}
+{% block title %}{{ gettext("Dashboard") }}
+{% if highlights %}
+<h2>{{ gettext("Highlights") }}</h2>
+<div class="cards">
+  {% for widget in highlights %}
+  <article class="card">
+    <h3>{{ widget.title or widget.widget_id }}</h3>
+    {% if widget.error %}
+    <p class="error">{{ widget.error }}</p>
+    {% elif widget.kind == "link" %}
+    <a class="link" href="{{ widget.href }}">{{ gettext("Open") }}</a>
+    {% elif widget.items %}
+    <ul class="items">
+      {% for item in widget.items %}
+      <li class="item item--{{ item.severity }}">
+        {% if item.href %}<a href="{{ item.href }}">{{ item.label }}</a>{% else %}{{ item.label }}{% endif %}
+        {% if item.detail %}<div class="muted">{{ item.detail }}</div>{% endif %}
+        {% if item.at %}<time datetime="{{ item.at }}">{{ item.at }}</time>{% endif %}
+      </li>
+      {% endfor %}
+    </ul>
+    {% else %}
+    <p class="empty">{{ gettext("No items.") }}</p>
+    {% endif %}
+  </article>
+  {% endfor %}
+</div>
+{% endif %}
+{% endblock %}
 {% block content %}
 <section class="stats">
   <div class="stat"><span>{{ gettext("Users") }}</span><strong>{{ counts.get("users", "—") }}</strong></div>
@@ -19,7 +47,7 @@
       <dt>{{ gettext("Version") }}</dt><dd>{{ card.version }}</dd>
       <dt>{{ gettext("Languages") }}</dt><dd>{{ card.languages|join(", ") }}</dd>
       <dt>{{ gettext("Permissions") }}</dt><dd>{{ card.permissions }}</dd>
-      <dt>{{ gettext("Widgets") }}</dt><dd>{{ card.widgets }}</dd>
+      <dt>{{ gettext("Widgets") }}</dt><dd>{{ card.widgets|length }}</dd>
     </dl>
     <a class="link" href="{{ card.web or card.url }}">{{ gettext("Open") }}</a>
     {% else %}

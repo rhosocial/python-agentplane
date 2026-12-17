@@ -11,17 +11,25 @@ The console reads the identity library directly and stays out of its way:
 - one lock per directory serialises those calls, so two console pages cannot
   interleave their bindings.
 
+Audit rows follow the same rule, with one addition: a failing audit write never
+fails the change it describes — it is appended to a fallback file instead.
+
 Only the async models are used; the console is an async application.
 """
 
 from __future__ import annotations
 
 import asyncio
+import json
+import os
 from collections.abc import AsyncIterator, Iterable
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
+from datetime import datetime, timezone
+from pathlib import Path
 from typing import TYPE_CHECKING
 
+from rhosocial.user.audit.models import AsyncAuditLog
 from rhosocial.user.identity.federation import AsyncExternalIdentity
 from rhosocial.user.identity.models import AsyncUser
 from rhosocial.user.rbac.models import (
@@ -79,6 +87,7 @@ class UserDirectory:
         AsyncPermission,
         AsyncRolePermission,
         AsyncUserRole,
+        AsyncAuditLog,
     )
 
     def __init__(self, backend: AsyncStorageBackend) -> None:
@@ -185,6 +194,46 @@ class UserDirectory:
             )
             return removed > 0
 
+    async def audit(
+        self,
+        *,
+        actor_subject: str | None,
+        action: str,
+        entity_type: str,
+        entity_id: str,
+        before: object = None,
+        after: object = None,
+        fallback_path: str | None = None,
+    ) -> None:
+        """Record one change, and never fail the change it describes.
+
+        *actor_subject* is the external subject of the account that acted; it is
+        resolved to a local account id, and left unset when no link exists.
+        When the audit row cannot be written, it goes to *fallback_path* as one
+        JSON line (when a path is given) and the call still returns quietly.
+        """
+        try:
+            async with self._binding():
+                await AsyncAuditLog.record(
+                    entity_type=entity_type,
+                    entity_id=entity_id,
+                    action=action,
+                    before=before,
+                    after=after,
+                    actor_user_id=await self._actor(actor_subject),
+                )
+        except Exception:
+            if fallback_path is not None:
+                self._fallback(
+                    fallback_path,
+                    actor_subject=actor_subject,
+                    action=action,
+                    entity_type=entity_type,
+                    entity_id=entity_id,
+                    before=before,
+                    after=after,
+                )
+
     # --- internals ---------------------------------------------------------
 
     @asynccontextmanager
@@ -212,6 +261,49 @@ class UserDirectory:
     async def _account_exists(self, user_id: int) -> bool:
         """Whether *user_id* names an account."""
         return await AsyncUser.find_one(user_id) is not None
+
+    async def _actor(self, subject: str | None) -> int | None:
+        """The local account an external *subject* is linked to, or ``None``."""
+        if subject is None:
+            return None
+        identity = (
+            await AsyncExternalIdentity.query()
+            .where(AsyncExternalIdentity.c.subject == subject)
+            .one()
+        )
+        return None if identity is None else identity.user_id
+
+    @staticmethod
+    def _fallback(
+        path: str,
+        *,
+        actor_subject: str | None,
+        action: str,
+        entity_type: str,
+        entity_id: str,
+        before: object,
+        after: object,
+    ) -> None:
+        """Append one JSON line to *path*; a failing disk changes nothing."""
+        payload = {
+            "actor_subject": actor_subject,
+            "action": action,
+            "entity_type": entity_type,
+            "entity_id": entity_id,
+            "before": before,
+            "after": after,
+            "occurred_at": datetime.now(timezone.utc).isoformat(),
+        }
+        try:
+            target = Path(path)
+            target.parent.mkdir(parents=True, exist_ok=True)
+            with target.open("a", encoding="utf-8") as stream:
+                stream.write(json.dumps(payload, default=str, ensure_ascii=False) + "\n")
+                stream.flush()
+                os.fsync(stream.fileno())
+        except Exception:
+            # The fallback is the last resort; it cannot fail the caller too.
+            return
 
     @staticmethod
     def _tally(keys: Iterable[int]) -> dict[int, int]:

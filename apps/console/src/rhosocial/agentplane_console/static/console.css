@@ -104,3 +104,15 @@ h2 { font-size: 1.15rem; margin: 1.75rem 0 0.75rem; }
 .link { display: inline-block; margin-block-start: 0.5rem; }
 
 [dir="rtl"] .nav { margin-inline-start: auto; }
+
+.items { list-style: none; margin: 0.5rem 0 0; padding: 0; display: grid; gap: 0.5rem; }
+.item { padding-inline-start: 0.5rem; border-inline-start: 3px solid var(--border); }
+.item--warn { border-inline-start-color: #d49a1f; }
+.item--error { border-inline-start-color: var(--danger); }
+.item time { display: block; color: var(--muted); font-size: 0.78rem; }
+.search { margin-block-end: 1rem; }
+.search input {
+  background: var(--surface); color: var(--text);
+  border: 1px solid var(--border); border-radius: 7px; padding: 0.3rem 0.5rem;
+  min-inline-size: 16rem;
+}

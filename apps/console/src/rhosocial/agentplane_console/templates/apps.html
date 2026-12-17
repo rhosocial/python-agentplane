@@ -24,7 +24,7 @@
       <td>{{ card.version or "—" }}</td>
       <td>{{ card.languages|join(", ") if card.languages else "—" }}</td>
       <td>{{ card.permissions }}</td>
-      <td>{{ card.widgets }}</td>
+      <td>{{ card.widgets|length }}</td>
       <td>
         {% if card.source %}<a href="{{ card.source }}">{{ card.license or gettext("Repository") }}</a>{% else %}{{ card.license or "—" }}{% endif %}
       </td>

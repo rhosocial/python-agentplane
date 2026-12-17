@@ -15,6 +15,7 @@
         <a class="nav__link{% if active == '/' %} is-active{% endif %}" href="/">{{ gettext("Dashboard") }}</a>
         <a class="nav__link{% if active == '/apps' %} is-active{% endif %}" href="/apps">{{ gettext("Applications") }}</a>
         <a class="nav__link{% if active == '/users' %} is-active{% endif %}" href="/users">{{ gettext("Users") }}</a>
+        <a class="nav__link{% if active == '/accounts' %} is-active{% endif %}" href="/accounts">{{ gettext("Accounts") }}</a>
         <a class="nav__link{% if active == '/roles' %} is-active{% endif %}" href="/roles">{{ gettext("Roles") }}</a>
       </nav>
       <select class="locale" data-locale-switch aria-label="{{ gettext('Language') }}">

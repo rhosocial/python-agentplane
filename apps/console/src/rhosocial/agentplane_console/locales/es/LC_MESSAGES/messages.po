@@ -94,3 +94,42 @@ msgstr "No se pudo mostrar la página."
 msgid "Main"
 msgstr "Navegación principal"
 
+
+msgid "Accounts"
+msgstr "Cuentas"
+
+msgid "Account"
+msgstr "Cuenta"
+
+msgid "Status"
+msgstr "Estado"
+
+msgid "Enabled"
+msgstr "Habilitado"
+
+msgid "Disabled"
+msgstr "Deshabilitado"
+
+msgid "Enable"
+msgstr "Habilitar"
+
+msgid "Disable"
+msgstr "Deshabilitar"
+
+msgid "Realm roles"
+msgstr "Roles del dominio"
+
+msgid "No accounts yet."
+msgstr "Aún no hay cuentas."
+
+msgid "Identity administration is not configured."
+msgstr "La administración de identidades no está configurada."
+
+msgid "Search"
+msgstr "Buscar"
+
+msgid "Highlights"
+msgstr "Destacados"
+
+msgid "No items."
+msgstr "No hay elementos."
