@@ -1,0 +1,34 @@
+{% extends "base.html" %}
+{% block title %}{{ gettext("Dashboard") }}{% endblock %}
+{% block content %}
+<section class="stats">
+  <div class="stat"><span>{{ gettext("Users") }}</span><strong>{{ counts.get("users", "—") }}</strong></div>
+  <div class="stat"><span>{{ gettext("Roles") }}</span><strong>{{ counts.get("roles", "—") }}</strong></div>
+  <div class="stat"><span>{{ gettext("Permissions") }}</span><strong>{{ counts.get("permissions", "—") }}</strong></div>
+</section>
+
+<h2>{{ gettext("Applications") }}</h2>
+{% if cards %}
+<div class="cards">
+  {% for card in cards %}
+  <article class="card">
+    <h3>{{ card.name or card.url }}</h3>
+    <p class="muted mono">{{ card.app_id or card.url }}</p>
+    {% if card.reachable %}
+    <dl class="facts">
+      <dt>{{ gettext("Version") }}</dt><dd>{{ card.version }}</dd>
+      <dt>{{ gettext("Languages") }}</dt><dd>{{ card.languages|join(", ") }}</dd>
+      <dt>{{ gettext("Permissions") }}</dt><dd>{{ card.permissions }}</dd>
+      <dt>{{ gettext("Widgets") }}</dt><dd>{{ card.widgets }}</dd>
+    </dl>
+    <a class="link" href="{{ card.web or card.url }}">{{ gettext("Open") }}</a>
+    {% else %}
+    <p class="error">{{ card.error }}</p>
+    {% endif %}
+  </article>
+  {% endfor %}
+</div>
+{% else %}
+<p class="empty">{{ gettext("No applications configured.") }}</p>
+{% endif %}
+{% endblock %}

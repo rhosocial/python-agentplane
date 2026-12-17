@@ -1,0 +1,43 @@
+{% extends "base.html" %}
+{% block title %}{{ gettext("Users") }}{% endblock %}
+{% block content %}
+{% if users %}
+<table class="table">
+  <thead>
+    <tr>
+      <th>{{ gettext("User") }}</th>
+      <th>{{ gettext("Identities") }}</th>
+      <th>{{ gettext("Assigned roles") }}</th>
+      <th>{{ gettext("Role") }}</th>
+    </tr>
+  </thead>
+  <tbody>
+    {% for user in users %}
+    <tr>
+      <td class="mono">#{{ user.id }}</td>
+      <td>
+        {% for identity in user.identities %}
+        <div>{{ identity.display_name or identity.subject }} <span class="muted">({{ identity.provider }})</span></div>
+        {% else %}<span class="muted">—</span>{% endfor %}
+      </td>
+      <td>
+        {% for role in user.roles %}<span class="tag">{{ role }}</span>{% else %}<span class="muted">—</span>{% endfor %}
+      </td>
+      <td>
+        <form method="post" action="/users/{{ user.id }}/roles" class="inline">
+          <input type="hidden" name="{{ csrf_field }}" value="{{ csrf_token }}">
+          <select name="role" aria-label="{{ gettext('Role') }}">
+            {% for role in roles %}<option value="{{ role.name }}">{{ role.name }}</option>{% endfor %}
+          </select>
+          <button class="button" name="action" value="assign">{{ gettext("Assign") }}</button>
+          <button class="button danger" name="action" value="revoke">{{ gettext("Revoke") }}</button>
+        </form>
+      </td>
+    </tr>
+    {% endfor %}
+  </tbody>
+</table>
+{% else %}
+<p class="empty">{{ gettext("No users yet.") }}</p>
+{% endif %}
+{% endblock %}

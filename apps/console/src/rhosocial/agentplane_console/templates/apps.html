@@ -1,0 +1,38 @@
+{% extends "base.html" %}
+{% block title %}{{ gettext("Applications") }}{% endblock %}
+{% block content %}
+{% if cards %}
+<table class="table">
+  <thead>
+    <tr>
+      <th>{{ gettext("Application") }}</th>
+      <th>{{ gettext("Version") }}</th>
+      <th>{{ gettext("Languages") }}</th>
+      <th>{{ gettext("Permissions") }}</th>
+      <th>{{ gettext("Widgets") }}</th>
+      <th>{{ gettext("Source") }}</th>
+    </tr>
+  </thead>
+  <tbody>
+    {% for card in cards %}
+    <tr{% if not card.reachable %} class="is-unreachable"{% endif %}>
+      <td>
+        <b>{{ card.name or card.url }}</b>
+        <div class="muted mono">{{ card.app_id or card.url }}</div>
+        {% if card.error %}<div class="error">{{ card.error }}</div>{% endif %}
+      </td>
+      <td>{{ card.version or "—" }}</td>
+      <td>{{ card.languages|join(", ") if card.languages else "—" }}</td>
+      <td>{{ card.permissions }}</td>
+      <td>{{ card.widgets }}</td>
+      <td>
+        {% if card.source %}<a href="{{ card.source }}">{{ card.license or gettext("Repository") }}</a>{% else %}{{ card.license or "—" }}{% endif %}
+      </td>
+    </tr>
+    {% endfor %}
+  </tbody>
+</table>
+{% else %}
+<p class="empty">{{ gettext("No applications configured.") }}</p>
+{% endif %}
+{% endblock %}

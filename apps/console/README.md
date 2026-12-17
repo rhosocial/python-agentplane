@@ -1,0 +1,31 @@
+# agentplane console
+
+The management console of an agentplane installation: applications, organisation,
+access. It ships with the framework repository but is **not published**: a
+deployment installs it from this directory.
+
+- Web pages: dashboard, application catalogue, users, roles.
+- The application catalogue is pulled from each application's
+  `/.well-known/agent-app.json` and validated by `AppManifest`.
+- Signing in is the user app's job; the console reads its session cookie and
+  verifies the token locally against the issuer's JWKS (no request-path call).
+- Organisation data is the shared identity database (`rhosocial-user` schema).
+
+```bash
+uv pip install --python .venv3.15 -e apps/console
+agentplane-console --host 127.0.0.1 --port 8090
+```
+
+Configuration (`CONSOLE_*`):
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `CONSOLE_ISSUER` | empty | Keycloak issuer; empty disables browser login |
+| `CONSOLE_AUDIENCE` | `console` | the audience this console's tokens carry |
+| `CONSOLE_LOGIN_URL` | empty | where an anonymous visitor signs in (user app `/auth/continue`) |
+| `CONSOLE_COOKIE` | `RHOSOCIAL_ACCESS` | the cookie the user app writes |
+| `CONSOLE_ADMIN_SCOPE` | `console.admin:admin` | a scope that marks an administrator |
+| `CONSOLE_ADMIN_ROLE` | `console-admin` | a realm role that does the same |
+| `CONSOLE_APPS` | empty | comma-separated base URLs of applications |
+| `CONSOLE_APP_CACHE_SECONDS` | `60` | how long a pulled manifest is reused |
+| `CONSOLE_DB_*` | `USER_DB_*` | the shared identity database |

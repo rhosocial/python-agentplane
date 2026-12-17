@@ -1,0 +1,96 @@
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+"Language: fr\n"
+"MIME-Version: 1.0\n"
+
+msgid "Management console"
+msgstr "Console de gestion"
+
+msgid "Dashboard"
+msgstr "Tableau de bord"
+
+msgid "Applications"
+msgstr "Applications"
+
+msgid "Users"
+msgstr "Utilisateurs"
+
+msgid "Roles"
+msgstr "Rôles"
+
+msgid "Language"
+msgstr "Langue"
+
+msgid "Version"
+msgstr "Version"
+
+msgid "Languages"
+msgstr "Langues"
+
+msgid "Permissions"
+msgstr "Autorisations"
+
+msgid "Widgets"
+msgstr "Cartes"
+
+msgid "No applications configured."
+msgstr "Aucune application configurée."
+
+msgid "Open"
+msgstr "Ouvrir"
+
+msgid "Application"
+msgstr "Application"
+
+msgid "Source"
+msgstr "Source"
+
+msgid "Repository"
+msgstr "Dépôt"
+
+msgid "User"
+msgstr "Utilisateur"
+
+msgid "Identities"
+msgstr "Identités"
+
+msgid "Assigned roles"
+msgstr "Rôles attribués"
+
+msgid "Role"
+msgstr "Rôle"
+
+msgid "Assign"
+msgstr "Attribuer"
+
+msgid "Revoke"
+msgstr "Révoquer"
+
+msgid "No users yet."
+msgstr "Aucun utilisateur pour l'instant."
+
+msgid "Description"
+msgstr "Description"
+
+msgid "Members"
+msgstr "Membres"
+
+msgid "No roles yet."
+msgstr "Aucun rôle pour l'instant."
+
+msgid "Forbidden"
+msgstr "Interdit"
+
+msgid "Error"
+msgstr "Erreur"
+
+msgid "You do not have access to the console."
+msgstr "Vous n'avez pas accès à la console."
+
+msgid "The page could not be shown."
+msgstr "La page n'a pas pu être affichée."
+
+msgid "Main"
+msgstr "Navigation principale"
+

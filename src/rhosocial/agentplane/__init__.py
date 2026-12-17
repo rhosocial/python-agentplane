@@ -101,7 +101,7 @@ from .security.scopes import NO_SCOPE, ScopePolicy, ScopeSet
 from .shell.web.base import Page
 from .views import Bounded, Result, V, View, bounded, render_view, utcnow
 
-__version__ = "0.0.1.dev1"
+__version__ = "1.0.0.dev1"
 
 #: Track-specific names, loaded on first attribute access.
 _LAZY: dict[str, tuple[str, str]] = {

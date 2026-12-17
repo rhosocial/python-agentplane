@@ -1,0 +1,28 @@
+{% extends "base.html" %}
+{% block title %}{{ gettext("Roles") }}{% endblock %}
+{% block content %}
+{% if roles %}
+<table class="table">
+  <thead>
+    <tr>
+      <th>{{ gettext("Role") }}</th>
+      <th>{{ gettext("Description") }}</th>
+      <th>{{ gettext("Permissions") }}</th>
+      <th>{{ gettext("Members") }}</th>
+    </tr>
+  </thead>
+  <tbody>
+    {% for role in roles %}
+    <tr>
+      <td><b>{{ role.name }}</b></td>
+      <td>{{ role.description or "—" }}</td>
+      <td>{{ role.permissions }}</td>
+      <td>{{ role.members }}</td>
+    </tr>
+    {% endfor %}
+  </tbody>
+</table>
+{% else %}
+<p class="empty">{{ gettext("No roles yet.") }}</p>
+{% endif %}
+{% endblock %}

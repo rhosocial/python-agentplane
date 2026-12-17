@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "rhosocial-agentplane"
-version = "0.0.1.dev1"
+version = "1.0.0.dev1"
 description = "Framework for the Agent Data Plane family: unified MCP/REST/Web/CLI shells, app assembly, capability modules and guard tests (Service-MVC-App)"
 readme = "README.md"
 requires-python = ">=3.10"

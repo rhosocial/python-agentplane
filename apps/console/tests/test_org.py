@@ -1,0 +1,191 @@
+# apps/console/tests/test_org.py
+
+"""The console's organisation service, against a real SQLite schema.
+
+The console is deployed beside the identity database and reads it directly, so
+the service is exercised against the library's own schema rather than a fake.
+The console is a separate distribution that the framework's virtual environment
+does not install, hence the source root on ``sys.path``.
+"""
+
+from __future__ import annotations
+
+import sys
+from collections.abc import AsyncIterator
+from pathlib import Path
+from typing import Any
+
+import pytest_asyncio
+
+_CONSOLE_SRC = Path(__file__).resolve().parents[1] / "src"
+if str(_CONSOLE_SRC) not in sys.path:
+    sys.path.insert(0, str(_CONSOLE_SRC))
+
+from rhosocial.activerecord.backend.impl.sqlite.backend import (  # noqa: E402
+    AsyncSQLiteBackend,
+)
+from rhosocial.activerecord.backend.impl.sqlite.config import (  # noqa: E402
+    SQLiteConnectionConfig,
+)
+from rhosocial.agentplane_console.org import (  # noqa: E402
+    IdentityView,
+    RoleRow,
+    UserDirectory,
+    UserRow,
+)
+from rhosocial.user.identity.federation import AsyncExternalIdentity  # noqa: E402
+from rhosocial.user.identity.models import AsyncUser  # noqa: E402
+from rhosocial.user.rbac.models import (  # noqa: E402
+    AsyncPermission,
+    AsyncRole,
+    AsyncRolePermission,
+    AsyncUserRole,
+)
+from rhosocial.user.schema import create_all_async, drop_all_async  # noqa: E402
+
+
+@pytest_asyncio.fixture
+async def backend(tmp_path: Path) -> AsyncIterator[Any]:
+    """A SQLite database carrying the identity schema, models bound to it."""
+    config = SQLiteConnectionConfig(database=str(tmp_path / "console.db"))
+    await AsyncUser.configure(config, AsyncSQLiteBackend)
+    storage = AsyncUser.backend()
+    for model in UserDirectory.MODELS:
+        model.__backend__ = storage
+    await create_all_async(storage)
+    try:
+        yield storage
+    finally:
+        await drop_all_async(storage)
+        for model in UserDirectory.MODELS:
+            model.__backend__ = None
+        await storage.disconnect()
+
+
+@pytest_asyncio.fixture
+async def seeded(backend: Any) -> dict[str, int]:
+    """Two accounts with one external identity each, two roles, one grant."""
+    alice = AsyncUser()
+    await alice.save()
+    bob = AsyncUser()
+    await bob.save()
+
+    await AsyncExternalIdentity(
+        user_id=alice.id, provider="keycloak", subject="subject-alice", display_name="Alice"
+    ).save()
+    await AsyncExternalIdentity(
+        user_id=bob.id, provider="keycloak", subject="subject-bob", display_name="Bob"
+    ).save()
+
+    admin = AsyncRole(name="admin", description="administrator")
+    await admin.save()
+    viewer = AsyncRole(name="viewer")
+    await viewer.save()
+
+    read = AsyncPermission(name="user.users:read", resource="user.users", action="read")
+    await read.save()
+    write = AsyncPermission(name="user.users:write", resource="user.users", action="write")
+    await write.save()
+
+    await AsyncRolePermission(role_id=admin.id, permission_id=read.id).save()
+    await AsyncRolePermission(role_id=admin.id, permission_id=write.id).save()
+    await AsyncRolePermission(role_id=viewer.id, permission_id=read.id).save()
+    await AsyncUserRole(user_id=alice.id, role_id=admin.id).save()
+
+    return {
+        "alice": alice.id,
+        "bob": bob.id,
+        "admin": admin.id,
+        "viewer": viewer.id,
+    }
+
+
+async def test_users_carry_their_identities_and_roles(backend: Any, seeded: dict[str, int]) -> None:
+    rows = await UserDirectory(backend).users()
+
+    assert all(isinstance(row, UserRow) for row in rows)
+    assert [row.id for row in rows] == [seeded["alice"], seeded["bob"]]
+    alice, bob = rows
+    assert alice.identities == (IdentityView("keycloak", "subject-alice", "Alice"),)
+    assert alice.roles == ("admin",)
+    assert bob.identities == (IdentityView("keycloak", "subject-bob", "Bob"),)
+    assert bob.roles == ()
+
+
+async def test_roles_count_their_permissions_and_members(
+    backend: Any, seeded: dict[str, int]
+) -> None:
+    rows = await UserDirectory(backend).roles()
+
+    assert all(isinstance(row, RoleRow) for row in rows)
+    assert [row.name for row in rows] == ["admin", "viewer"]
+    admin, viewer = rows
+    assert (admin.id, admin.description, admin.permissions, admin.members) == (
+        seeded["admin"],
+        "administrator",
+        2,
+        1,
+    )
+    assert (viewer.id, viewer.description, viewer.permissions, viewer.members) == (
+        seeded["viewer"],
+        "",
+        1,
+        0,
+    )
+
+
+async def test_counts_match_the_seeded_schema(backend: Any, seeded: dict[str, int]) -> None:
+    counts = await UserDirectory(backend).counts()
+
+    assert counts == {"users": 2, "roles": 2, "permissions": 2}
+
+
+async def test_assign_grants_once(backend: Any, seeded: dict[str, int]) -> None:
+    directory = UserDirectory(backend)
+
+    assert await directory.assign(seeded["bob"], "viewer") is True
+    assert await directory.assign(seeded["bob"], "viewer") is False
+
+    bob = (await directory.users())[1]
+    assert bob.roles == ("viewer",)
+    viewer = (await directory.roles())[1]
+    assert viewer.members == 1
+
+
+async def test_revoke_withdraws_once(backend: Any, seeded: dict[str, int]) -> None:
+    directory = UserDirectory(backend)
+
+    assert await directory.revoke(seeded["alice"], "admin") is True
+    assert await directory.revoke(seeded["alice"], "admin") is False
+
+    alice = (await directory.users())[0]
+    assert alice.roles == ()
+    admin = (await directory.roles())[0]
+    assert admin.members == 0
+
+
+async def test_unknown_user_or_role_changes_nothing(backend: Any, seeded: dict[str, int]) -> None:
+    directory = UserDirectory(backend)
+    unknown_user = max(seeded.values()) + 1
+
+    assert await directory.assign(unknown_user, "viewer") is False
+    assert await directory.assign(seeded["bob"], "absent") is False
+    assert await directory.revoke(unknown_user, "admin") is False
+    assert await directory.revoke(seeded["alice"], "absent") is False
+
+    assert await directory.counts() == {"users": 2, "roles": 2, "permissions": 2}
+    assert (await directory.users())[1].roles == ()
+    assert (await directory.roles())[0].members == 1
+
+
+async def test_a_call_restores_the_models_binding(backend: Any, seeded: dict[str, int]) -> None:
+    for model in UserDirectory.MODELS:
+        model.__backend__ = None
+    try:
+        await UserDirectory(backend).counts()
+        restored = [model.__backend__ for model in UserDirectory.MODELS]
+    finally:
+        for model in UserDirectory.MODELS:
+            model.__backend__ = backend
+
+    assert restored == [None] * len(UserDirectory.MODELS)

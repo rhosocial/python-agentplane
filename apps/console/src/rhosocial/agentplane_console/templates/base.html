@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="{{ locale|replace('_', '-') }}" dir="{{ 'rtl' if locale == 'ar' else 'ltr' }}">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex">
+  <title>{% block title %}{{ gettext("Management console") }}{% endblock %} · agentplane</title>
+  <link rel="stylesheet" href="/static/console.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar__inner">
+      <a class="brand" href="/">agentplane <span>console</span></a>
+      <nav class="nav" aria-label="{{ gettext('Main') }}">
+        <a class="nav__link{% if active == '/' %} is-active{% endif %}" href="/">{{ gettext("Dashboard") }}</a>
+        <a class="nav__link{% if active == '/apps' %} is-active{% endif %}" href="/apps">{{ gettext("Applications") }}</a>
+        <a class="nav__link{% if active == '/users' %} is-active{% endif %}" href="/users">{{ gettext("Users") }}</a>
+        <a class="nav__link{% if active == '/roles' %} is-active{% endif %}" href="/roles">{{ gettext("Roles") }}</a>
+      </nav>
+      <select class="locale" data-locale-switch aria-label="{{ gettext('Language') }}">
+        {% for code, label in languages %}
+        <option value="/locale/{{ code }}?next={{ next_path }}"
+                lang="{{ code|replace('_', '-') }}"{% if code == locale %} selected{% endif %}>{{ label }}</option>
+        {% endfor %}
+      </select>
+    </div>
+  </header>
+  <main class="container">
+    <h1>{% block heading %}{{ self.title() }}{% endblock %}</h1>
+    {% block content %}{% endblock %}
+  </main>
+  <script src="/static/console.js" defer></script>
+</body>
+</html>

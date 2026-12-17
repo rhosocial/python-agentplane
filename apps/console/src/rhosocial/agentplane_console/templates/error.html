@@ -1,0 +1,12 @@
+{% extends "base.html" %}
+{% block title %}{% if status == 403 %}{{ gettext("Forbidden") }}{% else %}{{ gettext("Error") }}{% endif %}{% endblock %}
+{% block content %}
+<p class="error">
+  {% if status == 403 %}
+  {{ gettext("You do not have access to the console.") }}
+  {% else %}
+  {{ gettext("The page could not be shown.") }}
+  {% endif %}
+</p>
+<p class="mono muted">{{ status }}</p>
+{% endblock %}

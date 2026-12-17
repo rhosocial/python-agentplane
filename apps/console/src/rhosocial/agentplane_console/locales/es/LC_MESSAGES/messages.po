@@ -1,0 +1,96 @@
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+"Language: es\n"
+"MIME-Version: 1.0\n"
+
+msgid "Management console"
+msgstr "Consola de administración"
+
+msgid "Dashboard"
+msgstr "Panel"
+
+msgid "Applications"
+msgstr "Aplicaciones"
+
+msgid "Users"
+msgstr "Usuarios"
+
+msgid "Roles"
+msgstr "Roles"
+
+msgid "Language"
+msgstr "Idioma"
+
+msgid "Version"
+msgstr "Versión"
+
+msgid "Languages"
+msgstr "Idiomas"
+
+msgid "Permissions"
+msgstr "Permisos"
+
+msgid "Widgets"
+msgstr "Tarjetas"
+
+msgid "No applications configured."
+msgstr "No hay aplicaciones configuradas."
+
+msgid "Open"
+msgstr "Abrir"
+
+msgid "Application"
+msgstr "Aplicación"
+
+msgid "Source"
+msgstr "Origen"
+
+msgid "Repository"
+msgstr "Repositorio"
+
+msgid "User"
+msgstr "Usuario"
+
+msgid "Identities"
+msgstr "Identidades"
+
+msgid "Assigned roles"
+msgstr "Roles asignados"
+
+msgid "Role"
+msgstr "Rol"
+
+msgid "Assign"
+msgstr "Asignar"
+
+msgid "Revoke"
+msgstr "Revocar"
+
+msgid "No users yet."
+msgstr "Aún no hay usuarios."
+
+msgid "Description"
+msgstr "Descripción"
+
+msgid "Members"
+msgstr "Miembros"
+
+msgid "No roles yet."
+msgstr "Aún no hay roles."
+
+msgid "Forbidden"
+msgstr "Prohibido"
+
+msgid "Error"
+msgstr "Error"
+
+msgid "You do not have access to the console."
+msgstr "No tienes acceso a la consola."
+
+msgid "The page could not be shown."
+msgstr "No se pudo mostrar la página."
+
+msgid "Main"
+msgstr "Navegación principal"
+

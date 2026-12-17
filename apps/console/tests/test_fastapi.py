@@ -1,0 +1,135 @@
+# apps/console/tests/test_fastapi.py
+"""The adapter: session gate, CSP, locale switch and the CSRF-protected form."""
+
+from __future__ import annotations
+
+import sys
+from pathlib import Path
+from types import SimpleNamespace
+
+from fastapi.testclient import TestClient
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+
+from rhosocial.agentplane_console.fastapi import FastApiConsole  # noqa: E402
+from rhosocial.agentplane_console.registry import AppCard  # noqa: E402
+from rhosocial.agentplane_console.settings import ConsoleSettings  # noqa: E402
+
+from rhosocial.agentplane.security.base import Principal  # noqa: E402
+from rhosocial.agentplane.security.csrf.base import CsrfConfig  # noqa: E402
+
+
+class _Directory:
+    def __init__(self) -> None:
+        self.calls: list[tuple[str, int, str]] = []
+
+    async def counts(self) -> dict[str, int]:
+        return {"users": 1, "roles": 1, "permissions": 2}
+
+    async def users(self):  # noqa: ANN201 - the page only reads attributes
+        identity = SimpleNamespace(provider="keycloak", subject="alice", display_name="Alice")
+        return (SimpleNamespace(id=1, identities=(identity,), roles=("admin",)),)
+
+    async def roles(self):  # noqa: ANN201
+        return (SimpleNamespace(id=1, name="admin", description="", permissions=2, members=1),)
+
+    async def assign(self, user_id: int, role: str) -> bool:
+        self.calls.append(("assign", user_id, role))
+        return True
+
+    async def revoke(self, user_id: int, role: str) -> bool:
+        self.calls.append(("revoke", user_id, role))
+        return True
+
+
+class _Registry:
+    async def cards(self) -> tuple[AppCard, ...]:
+        return (
+            AppCard(
+                url="https://tracker.example",
+                app_id="ghat",
+                name="Tracker",
+                version="1.0.0",
+                languages=("en",),
+                permissions=3,
+                widgets=1,
+            ),
+        )
+
+
+def _client(login_url: str = "") -> tuple[TestClient, _Directory]:
+    directory = _Directory()
+
+    async def resolver(request):  # noqa: ANN001, ANN202 - the injected seam
+        if request.headers.get("x-admin") == "yes":
+            return Principal("alice", frozenset({"console.admin:admin"}), claims={})
+        return None
+
+    settings = ConsoleSettings(login_url=login_url, admin_scope="console.admin:admin")
+    application = FastApiConsole(
+        settings,
+        directory=directory,
+        registry=_Registry(),
+        identity_resolver=resolver,
+        csrf=CsrfConfig(),
+    ).build()
+    return TestClient(application), directory
+
+
+def test_an_anonymous_visitor_is_redirected_to_sign_in() -> None:
+    client, _directory = _client(login_url="https://login.example/continue")
+
+    response = client.get("/", follow_redirects=False)
+
+    assert response.status_code == 303
+    assert response.headers["location"].startswith("https://login.example/continue?next=")
+
+
+def test_an_administrator_sees_the_dashboard_and_the_policy() -> None:
+    client, _directory = _client()
+
+    response = client.get("/", headers={"x-admin": "yes"})
+
+    assert response.status_code == 200
+    assert "Tracker" in response.text
+    assert "Content-Security-Policy-Report-Only" in response.headers
+    assert "script-src 'self'" in response.headers["Content-Security-Policy-Report-Only"]
+
+
+def test_a_role_change_needs_the_csrf_cookie() -> None:
+    client, directory = _client()
+
+    refused = client.post("/users/1/roles", data={"role": "admin"}, headers={"x-admin": "yes"})
+    assert refused.status_code == 403
+    assert directory.calls == []
+
+    client.get("/users", headers={"x-admin": "yes"})
+    token = client.cookies.get("csrf_token")
+    accepted = client.post(
+        "/users/1/roles",
+        data={"role": "admin", "action": "assign", "csrf_token": token},
+        headers={"x-admin": "yes"},
+        follow_redirects=False,
+    )
+    assert accepted.status_code == 303
+    assert directory.calls == [("assign", 1, "admin")]
+
+
+def test_the_language_switch_sets_the_cookie_and_survives() -> None:
+    client, _directory = _client()
+
+    switched = client.get("/locale/zh_CN?next=/", follow_redirects=False)
+
+    assert switched.status_code == 303
+    assert client.cookies.get("RHOSOCIAL_LOCALE") == "zh_CN"
+    page = client.get("/", headers={"x-admin": "yes"})
+    # The dashboard heading is translated; the document language follows too.
+    assert "概览" in page.text
+    assert 'lang="zh-CN"' in page.text
+
+
+def test_probes_need_no_session() -> None:
+    client, _directory = _client()
+
+    assert client.get("/livez").status_code == 200
+    assert client.get("/healthz").status_code == 200

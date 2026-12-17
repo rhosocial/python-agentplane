@@ -1,0 +1,96 @@
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+"Language: ar\n"
+"MIME-Version: 1.0\n"
+
+msgid "Management console"
+msgstr "وحدة التحكم الإدارية"
+
+msgid "Dashboard"
+msgstr "لوحة المعلومات"
+
+msgid "Applications"
+msgstr "التطبيقات"
+
+msgid "Users"
+msgstr "المستخدمون"
+
+msgid "Roles"
+msgstr "الأدوار"
+
+msgid "Language"
+msgstr "اللغة"
+
+msgid "Version"
+msgstr "الإصدار"
+
+msgid "Languages"
+msgstr "اللغات"
+
+msgid "Permissions"
+msgstr "الأذونات"
+
+msgid "Widgets"
+msgstr "البطاقات"
+
+msgid "No applications configured."
+msgstr "لم يتم تكوين أي تطبيق."
+
+msgid "Open"
+msgstr "فتح"
+
+msgid "Application"
+msgstr "التطبيق"
+
+msgid "Source"
+msgstr "المصدر"
+
+msgid "Repository"
+msgstr "المستودع"
+
+msgid "User"
+msgstr "المستخدم"
+
+msgid "Identities"
+msgstr "الهويات"
+
+msgid "Assigned roles"
+msgstr "الأدوار الممنوحة"
+
+msgid "Role"
+msgstr "الدور"
+
+msgid "Assign"
+msgstr "منح"
+
+msgid "Revoke"
+msgstr "إلغاء"
+
+msgid "No users yet."
+msgstr "لا يوجد مستخدمون بعد."
+
+msgid "Description"
+msgstr "الوصف"
+
+msgid "Members"
+msgstr "الأعضاء"
+
+msgid "No roles yet."
+msgstr "لا توجد أدوار بعد."
+
+msgid "Forbidden"
+msgstr "ممنوع"
+
+msgid "Error"
+msgstr "خطأ"
+
+msgid "You do not have access to the console."
+msgstr "ليس لديك وصول إلى وحدة التحكم."
+
+msgid "The page could not be shown."
+msgstr "تعذّر عرض الصفحة."
+
+msgid "Main"
+msgstr "التنقل الرئيسي"
+

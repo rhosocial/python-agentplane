@@ -1,0 +1,96 @@
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+"Language: zh_CN\n"
+"MIME-Version: 1.0\n"
+
+msgid "Management console"
+msgstr "管理控制台"
+
+msgid "Dashboard"
+msgstr "概览"
+
+msgid "Applications"
+msgstr "应用"
+
+msgid "Users"
+msgstr "用户"
+
+msgid "Roles"
+msgstr "角色"
+
+msgid "Language"
+msgstr "语言"
+
+msgid "Version"
+msgstr "版本"
+
+msgid "Languages"
+msgstr "语言"
+
+msgid "Permissions"
+msgstr "权限"
+
+msgid "Widgets"
+msgstr "卡片"
+
+msgid "No applications configured."
+msgstr "尚未配置应用。"
+
+msgid "Open"
+msgstr "打开"
+
+msgid "Application"
+msgstr "应用"
+
+msgid "Source"
+msgstr "来源"
+
+msgid "Repository"
+msgstr "代码仓库"
+
+msgid "User"
+msgstr "用户"
+
+msgid "Identities"
+msgstr "身份"
+
+msgid "Assigned roles"
+msgstr "已分配角色"
+
+msgid "Role"
+msgstr "角色"
+
+msgid "Assign"
+msgstr "授予"
+
+msgid "Revoke"
+msgstr "撤销"
+
+msgid "No users yet."
+msgstr "暂无用户。"
+
+msgid "Description"
+msgstr "描述"
+
+msgid "Members"
+msgstr "成员"
+
+msgid "No roles yet."
+msgstr "暂无角色。"
+
+msgid "Forbidden"
+msgstr "禁止访问"
+
+msgid "Error"
+msgstr "错误"
+
+msgid "You do not have access to the console."
+msgstr "你无权访问控制台。"
+
+msgid "The page could not be shown."
+msgstr "页面无法显示。"
+
+msgid "Main"
+msgstr "主导航"
+

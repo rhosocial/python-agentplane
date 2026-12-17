@@ -1,0 +1,96 @@
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+"Language: ru\n"
+"MIME-Version: 1.0\n"
+
+msgid "Management console"
+msgstr "Консоль управления"
+
+msgid "Dashboard"
+msgstr "Обзор"
+
+msgid "Applications"
+msgstr "Приложения"
+
+msgid "Users"
+msgstr "Пользователи"
+
+msgid "Roles"
+msgstr "Роли"
+
+msgid "Language"
+msgstr "Язык"
+
+msgid "Version"
+msgstr "Версия"
+
+msgid "Languages"
+msgstr "Языки"
+
+msgid "Permissions"
+msgstr "Разрешения"
+
+msgid "Widgets"
+msgstr "Карточки"
+
+msgid "No applications configured."
+msgstr "Приложения не настроены."
+
+msgid "Open"
+msgstr "Открыть"
+
+msgid "Application"
+msgstr "Приложение"
+
+msgid "Source"
+msgstr "Источник"
+
+msgid "Repository"
+msgstr "Репозиторий"
+
+msgid "User"
+msgstr "Пользователь"
+
+msgid "Identities"
+msgstr "Идентичности"
+
+msgid "Assigned roles"
+msgstr "Назначенные роли"
+
+msgid "Role"
+msgstr "Роль"
+
+msgid "Assign"
+msgstr "Назначить"
+
+msgid "Revoke"
+msgstr "Отозвать"
+
+msgid "No users yet."
+msgstr "Пользователей пока нет."
+
+msgid "Description"
+msgstr "Описание"
+
+msgid "Members"
+msgstr "Участники"
+
+msgid "No roles yet."
+msgstr "Ролей пока нет."
+
+msgid "Forbidden"
+msgstr "Доступ запрещён"
+
+msgid "Error"
+msgstr "Ошибка"
+
+msgid "You do not have access to the console."
+msgstr "У вас нет доступа к консоли."
+
+msgid "The page could not be shown."
+msgstr "Не удалось показать страницу."
+
+msgid "Main"
+msgstr "Основная навигация"
+

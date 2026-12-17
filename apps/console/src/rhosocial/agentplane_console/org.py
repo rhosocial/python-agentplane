@@ -1,0 +1,222 @@
+# apps/console/src/rhosocial/agentplane_console/org.py
+
+"""The organisation the console pages show: accounts, identities and roles.
+
+The console reads the identity library directly and stays out of its way:
+
+- no Keycloak call and no HTTP hop — the shared identity database is authoritative;
+- the library's models are bound to one backend for the duration of one call and
+  then put back exactly as they were, because model binding is class-level state
+  that the rest of the process also uses;
+- one lock per directory serialises those calls, so two console pages cannot
+  interleave their bindings.
+
+Only the async models are used; the console is an async application.
+"""
+
+from __future__ import annotations
+
+import asyncio
+from collections.abc import AsyncIterator, Iterable
+from contextlib import asynccontextmanager
+from dataclasses import dataclass
+from typing import TYPE_CHECKING
+
+from rhosocial.user.identity.federation import AsyncExternalIdentity
+from rhosocial.user.identity.models import AsyncUser
+from rhosocial.user.rbac.models import (
+    AsyncPermission,
+    AsyncRole,
+    AsyncRolePermission,
+    AsyncUserRole,
+)
+
+if TYPE_CHECKING:
+    from rhosocial.activerecord.backend.base import AsyncStorageBackend
+
+
+@dataclass(frozen=True)
+class IdentityView:
+    """One external account linked to a local user."""
+
+    provider: str
+    subject: str
+    display_name: str
+
+
+@dataclass(frozen=True)
+class UserRow:
+    """One account as a page needs it: who it is and what it may do."""
+
+    id: int
+    identities: tuple[IdentityView, ...]
+    roles: tuple[str, ...]
+
+
+@dataclass(frozen=True)
+class RoleRow:
+    """One role with the size of its grant and of its membership."""
+
+    id: int
+    name: str
+    description: str
+    permissions: int
+    members: int
+
+
+class UserDirectory:
+    """Read and write the organisation stored in the identity library.
+
+    The backend is injected by the assembly root (it owns the pool), and the
+    library's models are bound to it per call rather than at import time.
+    """
+
+    #: Every model a page may touch, so a call binds the whole set at once.
+    MODELS = (
+        AsyncUser,
+        AsyncExternalIdentity,
+        AsyncRole,
+        AsyncPermission,
+        AsyncRolePermission,
+        AsyncUserRole,
+    )
+
+    def __init__(self, backend: AsyncStorageBackend) -> None:
+        self._backend = backend
+        self._lock = asyncio.Lock()
+
+    # --- reading -----------------------------------------------------------
+
+    async def users(self) -> tuple[UserRow, ...]:
+        """Every account, with its identities and its role names."""
+        async with self._binding():
+            accounts = sorted(await AsyncUser.query().all(), key=lambda row: row.id)
+            identities = sorted(
+                await AsyncExternalIdentity.query().all(),
+                key=lambda row: (row.user_id, row.provider, row.subject),
+            )
+            links = await AsyncUserRole.query().all()
+            names = {role.id: role.name for role in await AsyncRole.query().all()}
+
+            views: dict[int, list[IdentityView]] = {}
+            for identity in identities:
+                views.setdefault(identity.user_id, []).append(
+                    IdentityView(
+                        provider=identity.provider,
+                        subject=identity.subject,
+                        display_name=identity.display_name or "",
+                    )
+                )
+
+            granted: dict[int, list[str]] = {}
+            for link in links:
+                name = names.get(link.role_id)
+                if name is not None:
+                    granted.setdefault(link.user_id, []).append(name)
+
+            return tuple(
+                UserRow(
+                    id=account.id,
+                    identities=tuple(views.get(account.id, ())),
+                    roles=tuple(sorted(granted.get(account.id, ()))),
+                )
+                for account in accounts
+            )
+
+    async def roles(self) -> tuple[RoleRow, ...]:
+        """Every role, with its permission count and its member count."""
+        async with self._binding():
+            roles = sorted(await AsyncRole.query().all(), key=lambda row: row.name)
+            grants = await AsyncRolePermission.query().all()
+            links = await AsyncUserRole.query().all()
+
+            permissions = self._tally(grant.role_id for grant in grants)
+            members = self._tally(link.role_id for link in links)
+
+            return tuple(
+                RoleRow(
+                    id=role.id,
+                    name=role.name,
+                    description=role.description or "",
+                    permissions=permissions.get(role.id, 0),
+                    members=members.get(role.id, 0),
+                )
+                for role in roles
+            )
+
+    async def counts(self) -> dict[str, int]:
+        """The three numbers the dashboard shows."""
+        async with self._binding():
+            return {
+                "users": await AsyncUser.query().count(),
+                "roles": await AsyncRole.query().count(),
+                "permissions": await AsyncPermission.query().count(),
+            }
+
+    # --- writing -----------------------------------------------------------
+
+    async def assign(self, user_id: int, role_name: str) -> bool:
+        """Grant *role_name* to *user_id*; ``False`` when nothing changed."""
+        async with self._binding():
+            role = await self._role(role_name)
+            if role is None or not await self._account_exists(user_id):
+                return False
+            held = (
+                AsyncUserRole.query()
+                .where(AsyncUserRole.c.user_id == user_id)
+                .where(AsyncUserRole.c.role_id == role.id)
+            )
+            if await held.exists():
+                return False
+            await AsyncUserRole(user_id=user_id, role_id=role.id).save()
+            return True
+
+    async def revoke(self, user_id: int, role_name: str) -> bool:
+        """Take *role_name* away from *user_id*; ``False`` when nothing changed."""
+        async with self._binding():
+            role = await self._role(role_name)
+            if role is None or not await self._account_exists(user_id):
+                return False
+            removed = await (
+                AsyncUserRole.query()
+                .where(AsyncUserRole.c.user_id == user_id)
+                .where(AsyncUserRole.c.role_id == role.id)
+                .delete_all()
+            )
+            return removed > 0
+
+    # --- internals ---------------------------------------------------------
+
+    @asynccontextmanager
+    async def _binding(self) -> AsyncIterator[None]:
+        """Bind the library's models to this directory's backend for one call.
+
+        The previous binding is restored whatever the call does, so a caller that
+        configured the models itself (a test, another service) keeps its own
+        configuration.
+        """
+        async with self._lock:
+            previous = [(model, model.__backend__) for model in self.MODELS]
+            for model, _configured in previous:
+                model.__backend__ = self._backend
+            try:
+                yield
+            finally:
+                for model, configured in previous:
+                    model.__backend__ = configured
+
+    async def _role(self, name: str) -> AsyncRole | None:
+        """The role called *name*, or ``None`` when no such role exists."""
+        return await AsyncRole.query().where(AsyncRole.c.name == name).one()
+
+    async def _account_exists(self, user_id: int) -> bool:
+        """Whether *user_id* names an account."""
+        return await AsyncUser.find_one(user_id) is not None
+
+    @staticmethod
+    def _tally(keys: Iterable[int]) -> dict[int, int]:
+        """Count how often each key appears."""
+        counts: dict[int, int] = {}
+        for key in keys:
+            counts[key] = counts.get(key, 0) + 1
+        return counts

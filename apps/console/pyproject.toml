@@ -1,0 +1,42 @@
+[build-system]
+requires = ["setuptools>=64"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "rhosocial-agentplane-console"
+version = "1.0.0.dev1"
+description = "The management console of an agentplane installation: applications, organisation, access."
+readme = "README.md"
+requires-python = ">=3.10"
+license = { text = "Apache-2.0" }
+authors = [{ name = "Rho Social", email = "dev@rhosocial.org" }]
+dependencies = [
+    "rhosocial-agentplane[web]",
+    "rhosocial-user",
+    "rhosocial-activerecord-postgres",
+    "babel",
+    "fastapi",
+    "httpx",
+    "jinja2",
+    "pydantic",
+    "python-multipart",
+    "uvicorn",
+]
+
+[project.scripts]
+agentplane-console = "rhosocial.agentplane_console.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+namespaces = true
+
+[tool.setuptools.package-data]
+"rhosocial.agentplane_console" = [
+    "templates/*.html",
+    "static/*",
+    "locales/*/LC_MESSAGES/*.po",
+]
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+testpaths = ["tests"]
