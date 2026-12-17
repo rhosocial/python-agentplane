@@ -43,6 +43,6 @@
 
     {% include "_delegated_messages.html" %}
   </main>
-  {% include "_delegated_form_script.html" %}
+  <script src="{{ agentplane_assets|default('/static/agentplane') }}/delegated.js" defer></script>
 </body>
 </html>

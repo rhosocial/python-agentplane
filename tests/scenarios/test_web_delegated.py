@@ -47,6 +47,7 @@ from rhosocial.agentplane.security.delegated.actions.async_ import (
 from rhosocial.agentplane.security.delegated.store.async_ import (
     AsyncInMemoryDelegatedLinkStore,
 )
+from rhosocial.agentplane.shell.web.assets import AgentplaneAssets
 from rhosocial.agentplane.shell.web.pages.async_ import AsyncDelegatedPages
 from rhosocial.agentplane.shell.web.pages.sync import DelegatedPages
 from rhosocial.agentplane.surfaces.async_ import arest_surface
@@ -55,6 +56,8 @@ from rhosocial.agentplane.surfaces.sync import rest_surface
 SCOPE = "agentplane.delegated:issue"
 CSRF_RE = re.compile(r'name="csrf_token" value="([^"]+)"')
 BEARER = {"Authorization": "Bearer mcp-token"}
+SCRIPT_NAME = "delegated.js"
+SCRIPT_SRC = f"/static/agentplane/{SCRIPT_NAME}"
 
 
 class UpdateCard(Action):
@@ -708,6 +711,15 @@ def test_fastapi_json_step_up_returns_a_redirect_url() -> None:
 # --- the page itself (static render: no browser, no login) --------------------
 
 
+def _script(name: str = SCRIPT_NAME) -> str:
+    """The shipped script, read from disk: the page only references it."""
+    return (AgentplaneAssets.DIRECTORY / name).read_text(encoding="utf-8")
+
+
+def _script_tag() -> str:
+    return f'<script src="{SCRIPT_SRC}" defer></script>'
+
+
 def _render_view(locale: str = "en") -> str:
     from rhosocial.agentplane.shell.web.base import environment
 
@@ -734,8 +746,12 @@ def test_the_confirmation_page_answers_in_place() -> None:
     # the script so its submit is answered without navigating.
     assert 'method="post"' in html
     assert "data-delegated-form" in html
-    assert "fetch(" in html
-    assert '"Accept": "application/json"' in html
+    # The script is one static file, so a strict `script-src 'self'` is
+    # possible; the page itself carries no inline code.
+    assert _script_tag() in html
+    body = _script()
+    assert "fetch(" in body
+    assert '"Accept": "application/json"' in body
     # The CSRF field is still posted, and the answer lands in the page.
     assert 'name="csrf_token" value="csrf-value"' in html
     assert "data-delegated-status" in html
@@ -745,18 +761,20 @@ def test_the_confirmation_page_answers_in_place() -> None:
 
 
 def test_the_only_navigation_is_the_step_up_redirect() -> None:
-    html = _render_view()
+    body = _script()
 
-    assert html.count("location.assign") == 1
-    assert "window.location.assign(data.redirect)" in html
+    assert body.count("location.assign") == 1
+    assert "window.location.assign(data.redirect)" in body
+    assert "location.reload" not in body
 
 
 def test_every_page_states_its_expiry_as_a_utc_time_element() -> None:
     for html in (_render_view(), _render_window()):
         # The attribute is the instant; the sentence is the fallback.
         assert '<time datetime="2026-12-16T12:48:00+00:00">' in html
-        # And the shared script turns it into the reader's zone.
-        assert "Intl.DateTimeFormat" in html
+        # The shared script turns it into the reader's zone.
+        assert _script_tag() in html
+    assert "Intl.DateTimeFormat" in _script()
 
 
 def test_the_page_follows_the_reading_direction() -> None:
@@ -797,8 +815,8 @@ def test_the_window_page_answers_in_place_and_stays_reusable() -> None:
     assert "data-delegated-status" in html
     # The markup itself does not put the page in a terminal state: only the
     # script does, when the server answers expired/invalid.
-    markup = html.split("<script>")[0]
-    assert "data-delegated-settled" not in markup
+    assert "data-delegated-settled" not in html
+    assert "data-delegated-settled" in _script()
 
 
 def test_the_window_page_reports_the_link_fields_instead_of_asking() -> None:
@@ -823,13 +841,13 @@ def test_both_pages_share_one_script_and_one_set_of_messages() -> None:
     view = _render_view()
     window = _render_window()
 
-    def script(html: str) -> str:
-        start = html.index("<script>")
-        return html[start : html.index("</script>", start)]
+    # One implementation of the submission, loaded by both pages from the same
+    # URL: no page carries its own copy of it.
+    tag = _script_tag()
+    assert view.count(tag) == 1
+    assert window.count(tag) == 1
 
-    # One implementation of the submission, not one per page.
-    assert script(view) == script(window)
-    body = script(view)
+    body = _script()
     assert "WINDOW_TERMINAL" in body
     assert body.count("form[data-delegated-form]") >= 1
     # Navigation is the step-up redirect only.
@@ -848,13 +866,30 @@ def test_both_pages_share_one_script_and_one_set_of_messages() -> None:
 
 def test_the_script_carries_no_human_copy() -> None:
     html = _render_view()
-    script = html[html.index("<script>") : html.index("</script>")]
 
     for sentence in ("Done.", "The request could not be completed.", "This link has expired"):
-        assert sentence not in script
+        assert sentence not in _script()
     # The catalogue is where those sentences belong.
     assert "Done. The action was carried out." in html
     assert "The request could not be completed." in html
+
+
+def test_the_shipped_script_is_one_known_url() -> None:
+    assert AgentplaneAssets.url(SCRIPT_NAME) == SCRIPT_SRC
+    assert (AgentplaneAssets.DIRECTORY / SCRIPT_NAME).is_file()
+
+
+def test_no_template_carries_an_inline_script() -> None:
+    from rhosocial.agentplane.shell.web.base import TEMPLATES_DIR
+
+    checked = 0
+    for path in sorted(TEMPLATES_DIR.glob("*.html")):
+        text = path.read_text(encoding="utf-8")
+        for tag in re.findall(r"<script\b[^>]*>", text):
+            assert "src=" in tag, f"{path.name} carries an inline script: {tag}"
+            checked += 1
+    # The two delegated pages are the ones that need one.
+    assert checked >= 2
 
 
 @pytest.mark.parametrize(
