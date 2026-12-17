@@ -133,3 +133,60 @@ msgstr "Points clés"
 
 msgid "No items."
 msgstr "Aucun élément."
+
+msgid "Action"
+msgstr "Action"
+
+msgid "Actor"
+msgstr "Auteur"
+
+msgid "Add"
+msgstr "Ajouter"
+
+msgid "Add member"
+msgstr "Ajouter un membre"
+
+msgid "At"
+msgstr "Date"
+
+msgid "Audit"
+msgstr "Audit"
+
+msgid "Entity"
+msgstr "Entit?"
+
+msgid "Filter"
+msgstr "Filtrer"
+
+msgid "Group"
+msgstr "Groupe"
+
+msgid "Groups"
+msgstr "Groupes"
+
+msgid "Member"
+msgstr "Membre"
+
+msgid "No audit rows yet."
+msgstr "Aucune entr?e d'audit pour l'instant."
+
+msgid "No groups yet."
+msgstr "Aucun groupe pour l'instant."
+
+msgid "No members yet."
+msgstr "Aucun membre pour l'instant."
+
+msgid "No permissions yet."
+msgstr "Aucune permission pour l'instant."
+
+msgid "Parent"
+msgstr "Parent"
+
+msgid "Permission"
+msgstr "Permission"
+
+msgid "Remove"
+msgstr "Retirer"
+
+msgid "Resource"
+msgstr "Ressource"

@@ -32,6 +32,7 @@ from typing import TYPE_CHECKING
 from rhosocial.user.audit.models import AsyncAuditLog
 from rhosocial.user.identity.federation import AsyncExternalIdentity
 from rhosocial.user.identity.models import AsyncUser
+from rhosocial.user.rbac.groups import AsyncGroup, AsyncGroupRole, AsyncUserGroup
 from rhosocial.user.rbac.models import (
     AsyncPermission,
     AsyncRole,
@@ -62,6 +63,49 @@ class UserRow:
 
 
 @dataclass(frozen=True)
+class GroupRow:
+    """One group with the size of its membership and of its role set."""
+
+    id: int
+    name: str
+    parent: str
+    members: int
+    roles: int
+
+
+@dataclass(frozen=True)
+class MemberRow:
+    """One account inside a group, labelled by its external identity."""
+
+    user_id: int
+    label: str
+
+
+@dataclass(frozen=True)
+class PermissionRow:
+    """One permission and how many roles grant it."""
+
+    id: int
+    name: str
+    resource: str
+    action: str
+    effect: str
+    roles: int
+
+
+@dataclass(frozen=True)
+class AuditRow:
+    """One audit row, with the instant already rendered as ISO 8601 UTC."""
+
+    id: int
+    action: str
+    entity_type: str
+    entity_id: str
+    actor_user_id: int | None
+    at: str
+
+
+@dataclass(frozen=True)
 class RoleRow:
     """One role with the size of its grant and of its membership."""
 
@@ -87,6 +131,9 @@ class UserDirectory:
         AsyncPermission,
         AsyncRolePermission,
         AsyncUserRole,
+        AsyncGroup,
+        AsyncUserGroup,
+        AsyncGroupRole,
         AsyncAuditLog,
     )
 
@@ -153,6 +200,100 @@ class UserDirectory:
                 for role in roles
             )
 
+    async def groups(self) -> tuple[GroupRow, ...]:
+        """Every group, with its parent's name and its two sizes."""
+        async with self._binding():
+            groups = sorted(await AsyncGroup.query().all(), key=lambda row: row.name)
+            names = {group.id: group.name for group in groups}
+            members = self._tally(link.group_id for link in await AsyncUserGroup.query().all())
+            roles = self._tally(link.group_id for link in await AsyncGroupRole.query().all())
+            return tuple(
+                GroupRow(
+                    id=group.id,
+                    name=group.name,
+                    parent=names.get(group.parent_id, "") if group.parent_id else "",
+                    members=members.get(group.id, 0),
+                    roles=roles.get(group.id, 0),
+                )
+                for group in groups
+            )
+
+    async def group_members(self, group_id: int) -> tuple[MemberRow, ...]:
+        """The accounts in one group, named by their external identity."""
+        async with self._binding():
+            links = await AsyncUserGroup.query().where(AsyncUserGroup.c.group_id == group_id).all()
+            wanted = {link.user_id for link in links}
+            if not wanted:
+                return ()
+            labels: dict[int, str] = {}
+            for identity in await AsyncExternalIdentity.query().all():
+                if identity.user_id in wanted and identity.user_id not in labels:
+                    labels[identity.user_id] = identity.display_name or identity.subject
+            return tuple(
+                MemberRow(user_id=user_id, label=labels.get(user_id, f"#{user_id}"))
+                for user_id in sorted(wanted)
+            )
+
+    async def permissions(self) -> tuple[PermissionRow, ...]:
+        """Every permission, with how many roles grant it."""
+        async with self._binding():
+            rows = sorted(await AsyncPermission.query().all(), key=lambda row: row.name)
+            grants = self._tally(
+                grant.permission_id for grant in await AsyncRolePermission.query().all()
+            )
+            return tuple(
+                PermissionRow(
+                    id=row.id,
+                    name=row.name,
+                    resource=row.resource,
+                    action=row.action,
+                    effect=row.effect,
+                    roles=grants.get(row.id, 0),
+                )
+                for row in rows
+            )
+
+    async def audit_rows(
+        self,
+        *,
+        limit: int = 100,
+        action: str = "",
+        entity_type: str = "",
+    ) -> tuple[AuditRow, ...]:
+        """The newest audit rows, optionally filtered, newest first."""
+        async with self._binding():
+            query = AsyncAuditLog.query()
+            if action:
+                query = query.where(AsyncAuditLog.c.action == action)
+            if entity_type:
+                query = query.where(AsyncAuditLog.c.entity_type == entity_type)
+            rows = await (
+                query.order_by((AsyncAuditLog.c.id, "DESC")).limit(max(1, min(limit, 500))).all()
+            )
+            return tuple(
+                AuditRow(
+                    id=row.id,
+                    action=row.action,
+                    entity_type=row.entity_type,
+                    entity_id=row.entity_id,
+                    actor_user_id=row.actor_user_id,
+                    at=self._instant(row.occurred_at),
+                )
+                for row in rows
+            )
+
+    async def table_counts(self) -> dict[str, int]:
+        """Every table the console reads, counted once (the CLI reports it)."""
+        async with self._binding():
+            return {
+                "users": await AsyncUser.query().count(),
+                "roles": await AsyncRole.query().count(),
+                "permissions": await AsyncPermission.query().count(),
+                "groups": await AsyncGroup.query().count(),
+                "user_roles": await AsyncUserRole.query().count(),
+                "audit": await AsyncAuditLog.query().count(),
+            }
+
     async def counts(self) -> dict[str, int]:
         """The three numbers the dashboard shows."""
         async with self._binding():
@@ -190,6 +331,34 @@ class UserDirectory:
                 AsyncUserRole.query()
                 .where(AsyncUserRole.c.user_id == user_id)
                 .where(AsyncUserRole.c.role_id == role.id)
+                .delete_all()
+            )
+            return removed > 0
+
+    async def add_member(self, group_id: int, user_id: int) -> bool:
+        """Put *user_id* in *group_id*; ``False`` when nothing changed."""
+        async with self._binding():
+            if await AsyncGroup.find_one(group_id) is None:
+                return False
+            if await AsyncUser.find_one(user_id) is None:
+                return False
+            held = (
+                AsyncUserGroup.query()
+                .where(AsyncUserGroup.c.group_id == group_id)
+                .where(AsyncUserGroup.c.user_id == user_id)
+            )
+            if await held.exists():
+                return False
+            await AsyncUserGroup(group_id=group_id, user_id=user_id).save()
+            return True
+
+    async def remove_member(self, group_id: int, user_id: int) -> bool:
+        """Take *user_id* out of *group_id*; ``False`` when nothing changed."""
+        async with self._binding():
+            removed = await (
+                AsyncUserGroup.query()
+                .where(AsyncUserGroup.c.group_id == group_id)
+                .where(AsyncUserGroup.c.user_id == user_id)
                 .delete_all()
             )
             return removed > 0
@@ -304,6 +473,14 @@ class UserDirectory:
         except Exception:
             # The fallback is the last resort; it cannot fail the caller too.
             return
+
+    @staticmethod
+    def _instant(value: object) -> str:
+        """One stored instant as ISO 8601 in UTC, whatever the column held."""
+        if isinstance(value, datetime):
+            instant = value if value.tzinfo is not None else value.replace(tzinfo=timezone.utc)
+            return instant.astimezone(timezone.utc).isoformat()
+        return str(value)
 
     @staticmethod
     def _tally(keys: Iterable[int]) -> dict[int, int]:

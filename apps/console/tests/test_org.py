@@ -31,7 +31,11 @@ from rhosocial.activerecord.backend.impl.sqlite.config import (  # noqa: E402
     SQLiteConnectionConfig,
 )
 from rhosocial.agentplane_console.org import (  # noqa: E402
+    AuditRow,
+    GroupRow,
     IdentityView,
+    MemberRow,
+    PermissionRow,
     RoleRow,
     UserDirectory,
     UserRow,
@@ -39,6 +43,11 @@ from rhosocial.agentplane_console.org import (  # noqa: E402
 from rhosocial.user.audit.models import AsyncAuditLog  # noqa: E402
 from rhosocial.user.identity.federation import AsyncExternalIdentity  # noqa: E402
 from rhosocial.user.identity.models import AsyncUser  # noqa: E402
+from rhosocial.user.rbac.groups import (  # noqa: E402
+    AsyncGroup,
+    AsyncGroupRole,
+    AsyncUserGroup,
+)
 from rhosocial.user.rbac.models import (  # noqa: E402
     AsyncPermission,
     AsyncRole,
@@ -267,3 +276,94 @@ async def test_a_failing_audit_write_lands_in_the_fallback(
     assert entry["before"] == {"role": "admin"}
     assert entry["after"] is None
     assert datetime.fromisoformat(entry["occurred_at"]).tzinfo is not None
+
+
+async def test_groups_report_their_members_and_roles(backend: Any, seeded: dict[str, int]) -> None:
+    platform = AsyncGroup(name="platform")
+    await platform.save()
+    await AsyncGroup(name="ops", parent_id=platform.id).save()
+    await AsyncUserGroup(group_id=platform.id, user_id=seeded["alice"]).save()
+    await AsyncGroupRole(group_id=platform.id, role_id=seeded["admin"]).save()
+
+    directory = UserDirectory(backend)
+    rows = await directory.groups()
+
+    assert [isinstance(row, GroupRow) for row in rows] == [True, True]
+    assert [row.name for row in rows] == ["ops", "platform"]
+    ops, top = rows
+    assert (ops.parent, ops.members, ops.roles) == ("platform", 0, 0)
+    assert (top.parent, top.members, top.roles) == ("", 1, 1)
+
+    members = await directory.group_members(top.id)
+    assert members == (MemberRow(user_id=seeded["alice"], label="Alice"),)
+
+
+async def test_membership_changes_once_in_each_direction(
+    backend: Any, seeded: dict[str, int]
+) -> None:
+    group = AsyncGroup(name="platform")
+    await group.save()
+    directory = UserDirectory(backend)
+
+    assert await directory.add_member(group.id, seeded["bob"]) is True
+    assert await directory.add_member(group.id, seeded["bob"]) is False
+    assert await directory.remove_member(group.id, seeded["bob"]) is True
+    assert await directory.remove_member(group.id, seeded["bob"]) is False
+    assert await directory.add_member(9999, seeded["bob"]) is False
+
+
+async def test_permissions_report_how_many_roles_grant_them(
+    backend: Any, seeded: dict[str, int]
+) -> None:
+    rows = await UserDirectory(backend).permissions()
+
+    assert [isinstance(row, PermissionRow) for row in rows] == [True, True]
+    assert [(row.name, row.resource, row.action, row.roles) for row in rows] == [
+        ("user.users:read", "user.users", "read", 2),
+        ("user.users:write", "user.users", "write", 1),
+    ]
+
+
+async def test_audit_rows_are_newest_first_and_filterable(
+    backend: Any, seeded: dict[str, int]
+) -> None:
+    directory = UserDirectory(backend)
+    await directory.audit(
+        actor_subject="subject-alice",
+        action="role.assign",
+        entity_type="user_role",
+        entity_id="2:viewer",
+    )
+    await directory.audit(
+        actor_subject="subject-bob",
+        action="account.disable",
+        entity_type="account",
+        entity_id="subject-bob",
+    )
+
+    rows = await directory.audit_rows()
+
+    assert all(isinstance(row, AuditRow) for row in rows)
+    assert [row.action for row in rows] == ["account.disable", "role.assign"]
+    assert rows[0].at.endswith("+00:00")
+    assert rows[1].actor_user_id == seeded["alice"]
+
+    filtered = await directory.audit_rows(action="role.assign")
+    assert [row.action for row in filtered] == ["role.assign"]
+    account_rows = await directory.audit_rows(entity_type="account")
+    assert account_rows[0].entity_id == "subject-bob"
+
+
+async def test_table_counts_cover_every_table_the_console_reads(
+    backend: Any, seeded: dict[str, int]
+) -> None:
+    counts = await UserDirectory(backend).table_counts()
+
+    assert counts == {
+        "users": 2,
+        "roles": 2,
+        "permissions": 2,
+        "groups": 0,
+        "user_roles": 1,
+        "audit": 0,
+    }

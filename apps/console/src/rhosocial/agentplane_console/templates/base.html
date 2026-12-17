@@ -14,9 +14,12 @@
       <nav class="nav" aria-label="{{ gettext('Main') }}">
         <a class="nav__link{% if active == '/' %} is-active{% endif %}" href="/">{{ gettext("Dashboard") }}</a>
         <a class="nav__link{% if active == '/apps' %} is-active{% endif %}" href="/apps">{{ gettext("Applications") }}</a>
-        <a class="nav__link{% if active == '/users' %} is-active{% endif %}" href="/users">{{ gettext("Users") }}</a>
-        <a class="nav__link{% if active == '/accounts' %} is-active{% endif %}" href="/accounts">{{ gettext("Accounts") }}</a>
-        <a class="nav__link{% if active == '/roles' %} is-active{% endif %}" href="/roles">{{ gettext("Roles") }}</a>
+        {% if 'console.users:read' in permissions %}<a class="nav__link{% if active == '/users' %} is-active{% endif %}" href="/users">{{ gettext("Users") }}</a>{% endif %}
+        {% if 'console.users:read' in permissions %}<a class="nav__link{% if active == '/accounts' %} is-active{% endif %}" href="/accounts">{{ gettext("Accounts") }}</a>{% endif %}
+        {% if 'console.roles:read' in permissions %}<a class="nav__link{% if active == '/roles' %} is-active{% endif %}" href="/roles">{{ gettext("Roles") }}</a>{% endif %}
+        {% if 'console.roles:read' in permissions %}<a class="nav__link{% if active == '/permissions' %} is-active{% endif %}" href="/permissions">{{ gettext("Permissions") }}</a>{% endif %}
+        {% if 'console.groups:read' in permissions %}<a class="nav__link{% if active == '/groups' %} is-active{% endif %}" href="/groups">{{ gettext("Groups") }}</a>{% endif %}
+        {% if 'console.audit:read' in permissions %}<a class="nav__link{% if active == '/audit' %} is-active{% endif %}" href="/audit">{{ gettext("Audit") }}</a>{% endif %}
       </nav>
       <select class="locale" data-locale-switch aria-label="{{ gettext('Language') }}">
         {% for code, label in languages %}

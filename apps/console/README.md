@@ -4,17 +4,61 @@ The management console of an agentplane installation: applications, organisation
 access. It ships with the framework repository but is **not published**: a
 deployment installs it from this directory.
 
-- Web pages: dashboard, application catalogue, users, roles.
+- Web pages: dashboard, application catalogue, users, accounts, roles,
+  permissions, groups, audit.
 - The application catalogue is pulled from each application's
   `/.well-known/agent-app.json` and validated by `AppManifest`.
 - Signing in is the user app's job; the console reads its session cookie and
   verifies the token locally against the issuer's JWKS (no request-path call).
 - Organisation data is the shared identity database (`rhosocial-user` schema).
+- A machine surface (`/api/v1`) returns the same data as typed models, guarded
+  by the same scopes the pages use.
+
+Every page is one framework-neutral `pages.py` call; the FastAPI adapter only
+translates. The same pages render from fixtures, so a change can be reviewed
+without a database, Keycloak or an application:
+
+```bash
+agentplane-console pages render --out build/preview          # six languages
+agentplane-console pages render --out build/preview --locale ar
+```
 
 ```bash
 uv pip install --python .venv3.15 -e apps/console
-agentplane-console --host 127.0.0.1 --port 8090
+agentplane-console --host 127.0.0.1 --port 8090     # serve is the default
+agentplane-console serve --ssl-certfile full.pem --ssl-keyfile key.pem
 ```
+
+The command line is for serving, diagnosing and exporting; everyday user and
+role changes belong on the pages or the REST surface:
+
+| Command | What it does |
+|---|---|
+| `serve` | run the web application (the default) |
+| `doctor` | report configuration, database, Keycloak and every application; exit 1 when a check fails |
+| `db status` | print the row counts of the identity tables |
+| `apps export [--out FILE]` | the application catalogue as JSON |
+| `audit export [--out FILE] [--limit N]` | audit rows as JSON lines, newest first |
+| `pages render --out DIR [--locale CODE]` | every page from fixtures |
+
+REST (bearer token; the same token the browser session carries):
+
+| Method and path | Permission |
+|---|---|
+| `GET /api/v1/users` ? `/roles` ? `/groups` ? `/permissions` | the matching `*.read` scope |
+| `GET /api/v1/apps` | `console.apps:read` |
+| `GET /api/v1/audit?limit=&action=&entity_type=` | `console.audit:read` |
+| `PUT`/`DELETE /api/v1/users/{id}/roles/{role}` | `console.users:write` |
+| `PUT`/`DELETE /api/v1/groups/{id}/members/{user}` | `console.groups:write` |
+
+| Permission | Page or action |
+|---|---|
+| `console.apps:read` | dashboard, application catalogue |
+| `console.users:read` / `:write` | users, accounts; role assignment, account enable/disable |
+| `console.roles:read` | roles, permissions |
+| `console.groups:read` / `:write` | groups; membership changes |
+| `console.audit:read` | audit trail |
+| `console.admin:admin` | everything (the realm role `console-admin` does the same) |
 
 Configuration (`CONSOLE_*`):
 

@@ -12,13 +12,24 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
-from fastapi import FastAPI, Request
+from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.datastructures import MutableHeaders
 
 from rhosocial.agentplane.shell.web.base import Page
 
+from .access import ConsolePermissions
+from .api import (
+    AppModel,
+    AuditModel,
+    ChangedModel,
+    ConsoleApi,
+    GroupModel,
+    PermissionModel,
+    RoleModel,
+    UserModel,
+)
 from .i18n import LOCALE_COOKIE, LocaleChoice
 from .pages import ConsolePages
 from .registry import AppRegistry
@@ -31,7 +42,7 @@ PUBLIC_PATHS = frozenset({"/livez", "/healthz"})
 
 
 class SecurityHeaders:
-    """The report-only content policy every page carries."""
+    """The content policy every page carries."""
 
     HEADER = "Content-Security-Policy"
     CSP = (
@@ -77,6 +88,12 @@ class FastApiConsole:
             registry=registry,
             identity=self.identity,
             csrf=csrf,
+        )
+        self.api = ConsoleApi(
+            directory=directory,
+            registry=self.pages.registry,
+            access=self.pages.access,
+            fallback_path=settings.audit_fallback,
         )
         self._resolve = identity_resolver or self._session_resolver()
 
@@ -125,6 +142,15 @@ class FastApiConsole:
             ),
             cookie_name=self.settings.cookie_name,
         )
+
+    def require(self, request: Any, permission: str) -> Any:
+        """The principal, or the HTTP error a machine client should see."""
+        principal = request.state.principal
+        if principal is None:
+            raise HTTPException(status_code=401, detail="authentication required")
+        if not self.pages.access.can(principal, permission):
+            raise HTTPException(status_code=403, detail=f"permission required: {permission}")
+        return principal
 
     def build(self) -> FastAPI:
         app = FastAPI(title="agentplane console", docs_url=None, redoc_url=None)
@@ -197,6 +223,162 @@ class FastApiConsole:
             return self.respond(
                 await self.pages.roles(
                     request.state.principal,
+                    locale=request.state.locale,
+                    url=str(request.url),
+                )
+            )
+
+        @app.get("/api/v1/users", response_model=list[UserModel])
+        async def api_users(request: Request) -> Any:
+            self.require(request, ConsolePermissions.USERS_READ)
+            return await self.api.users()
+
+        @app.get("/api/v1/roles", response_model=list[RoleModel])
+        async def api_roles(request: Request) -> Any:
+            self.require(request, ConsolePermissions.ROLES_READ)
+            return await self.api.roles()
+
+        @app.get("/api/v1/groups", response_model=list[GroupModel])
+        async def api_groups(request: Request) -> Any:
+            self.require(request, ConsolePermissions.GROUPS_READ)
+            return await self.api.groups()
+
+        @app.get("/api/v1/permissions", response_model=list[PermissionModel])
+        async def api_permissions(request: Request) -> Any:
+            self.require(request, ConsolePermissions.ROLES_READ)
+            return await self.api.permissions()
+
+        @app.get("/api/v1/apps", response_model=list[AppModel])
+        async def api_apps(request: Request) -> Any:
+            self.require(request, ConsolePermissions.APPS_READ)
+            return await self.api.apps()
+
+        @app.get("/api/v1/audit", response_model=list[AuditModel])
+        async def api_audit(
+            request: Request,
+            limit: int = Query(100, ge=1, le=500),
+            action: str = "",
+            entity_type: str = "",
+        ) -> Any:
+            self.require(request, ConsolePermissions.AUDIT_READ)
+            return await self.api.audit(limit=limit, action=action, entity_type=entity_type)
+
+        @app.put("/api/v1/users/{user_id}/roles/{role}", response_model=ChangedModel)
+        async def api_assign_role(user_id: int, role: str, request: Request) -> Any:
+            principal = self.require(request, ConsolePermissions.USERS_WRITE)
+            changed = await self.api.change_role(
+                actor_subject=getattr(principal, "subject", None),
+                user_id=user_id,
+                role=role,
+                revoke=False,
+            )
+            return ChangedModel(changed=changed)
+
+        @app.delete("/api/v1/users/{user_id}/roles/{role}", response_model=ChangedModel)
+        async def api_revoke_role(user_id: int, role: str, request: Request) -> Any:
+            principal = self.require(request, ConsolePermissions.USERS_WRITE)
+            changed = await self.api.change_role(
+                actor_subject=getattr(principal, "subject", None),
+                user_id=user_id,
+                role=role,
+                revoke=True,
+            )
+            return ChangedModel(changed=changed)
+
+        @app.put("/api/v1/groups/{group_id}/members/{user_id}", response_model=ChangedModel)
+        async def api_add_member(group_id: int, user_id: int, request: Request) -> Any:
+            principal = self.require(request, ConsolePermissions.GROUPS_WRITE)
+            changed = await self.api.change_membership(
+                actor_subject=getattr(principal, "subject", None),
+                group_id=group_id,
+                user_id=user_id,
+                remove=False,
+            )
+            return ChangedModel(changed=changed)
+
+        @app.delete("/api/v1/groups/{group_id}/members/{user_id}", response_model=ChangedModel)
+        async def api_remove_member(group_id: int, user_id: int, request: Request) -> Any:
+            principal = self.require(request, ConsolePermissions.GROUPS_WRITE)
+            changed = await self.api.change_membership(
+                actor_subject=getattr(principal, "subject", None),
+                group_id=group_id,
+                user_id=user_id,
+                remove=True,
+            )
+            return ChangedModel(changed=changed)
+
+        @app.get("/groups", response_class=HTMLResponse)
+        async def groups(request: Request) -> Any:
+            return self.respond(
+                await self.pages.groups(
+                    request.state.principal,
+                    locale=request.state.locale,
+                    url=str(request.url),
+                )
+            )
+
+        @app.get("/groups/{group_id}", response_class=HTMLResponse)
+        async def group_detail(group_id: int, request: Request) -> Any:
+            return self.respond(
+                await self.pages.group_detail(
+                    group_id,
+                    principal=request.state.principal,
+                    locale=request.state.locale,
+                    url=str(request.url),
+                )
+            )
+
+        @app.get("/permissions", response_class=HTMLResponse)
+        async def permissions(request: Request) -> Any:
+            return self.respond(
+                await self.pages.permissions(
+                    request.state.principal,
+                    locale=request.state.locale,
+                    url=str(request.url),
+                )
+            )
+
+        @app.get("/audit", response_class=HTMLResponse)
+        async def audit(request: Request) -> Any:
+            try:
+                limit = int(request.query_params.get("limit") or "100")
+            except ValueError:
+                limit = 100
+            return self.respond(
+                await self.pages.audit(
+                    request.state.principal,
+                    locale=request.state.locale,
+                    url=str(request.url),
+                    action=str(request.query_params.get("action") or ""),
+                    entity_type=str(request.query_params.get("entity_type") or ""),
+                    limit=limit,
+                )
+            )
+
+        @app.post("/groups/{group_id}/members")
+        async def add_group_member(group_id: int, request: Request) -> Any:
+            form = await request.form()
+            return self.respond(
+                await self.pages.add_group_member(
+                    group_id,
+                    principal=request.state.principal,
+                    form={key: str(value) for key, value in form.items()},
+                    csrf_cookie=request.cookies.get(self.pages.csrf.cookie_name),
+                    locale=request.state.locale,
+                    url=str(request.url),
+                )
+            )
+
+        @app.post("/groups/{group_id}/members/{user_id}")
+        async def remove_group_member(group_id: int, user_id: int, request: Request) -> Any:
+            form = await request.form()
+            return self.respond(
+                await self.pages.remove_group_member(
+                    group_id,
+                    user_id,
+                    principal=request.state.principal,
+                    form={key: str(value) for key, value in form.items()},
+                    csrf_cookie=request.cookies.get(self.pages.csrf.cookie_name),
                     locale=request.state.locale,
                     url=str(request.url),
                 )

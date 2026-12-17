@@ -24,6 +24,7 @@
         {% for role in user.roles %}<span class="tag">{{ role }}</span>{% else %}<span class="muted">—</span>{% endfor %}
       </td>
       <td>
+        {% if 'console.users:write' in permissions %}
         <form method="post" action="/users/{{ user.id }}/roles" class="inline">
           <input type="hidden" name="{{ csrf_field }}" value="{{ csrf_token }}">
           <select name="role" aria-label="{{ gettext('Role') }}">
@@ -32,6 +33,7 @@
           <button class="button" name="action" value="assign">{{ gettext("Assign") }}</button>
           <button class="button danger" name="action" value="revoke">{{ gettext("Revoke") }}</button>
         </form>
+        {% else %}<span class="muted">?</span>{% endif %}
       </td>
     </tr>
     {% endfor %}

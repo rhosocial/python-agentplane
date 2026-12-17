@@ -1,0 +1,28 @@
+{% extends "base.html" %}
+{% block title %}{{ gettext("Groups") }}{% endblock %}
+{% block content %}
+{% if groups %}
+<table class="table">
+  <thead>
+    <tr>
+      <th>{{ gettext("Group") }}</th>
+      <th>{{ gettext("Parent") }}</th>
+      <th>{{ gettext("Members") }}</th>
+      <th>{{ gettext("Roles") }}</th>
+    </tr>
+  </thead>
+  <tbody>
+    {% for group in groups %}
+    <tr>
+      <td><a href="/groups/{{ group.id }}">{{ group.name }}</a></td>
+      <td>{{ group.parent or "—" }}</td>
+      <td>{{ group.members }}</td>
+      <td>{{ group.roles }}</td>
+    </tr>
+    {% endfor %}
+  </tbody>
+</table>
+{% else %}
+<p class="empty">{{ gettext("No groups yet.") }}</p>
+{% endif %}
+{% endblock %}

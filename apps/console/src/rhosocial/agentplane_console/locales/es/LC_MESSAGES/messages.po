@@ -133,3 +133,60 @@ msgstr "Destacados"
 
 msgid "No items."
 msgstr "No hay elementos."
+
+msgid "Action"
+msgstr "Acci?n"
+
+msgid "Actor"
+msgstr "Autor"
+
+msgid "Add"
+msgstr "A?adir"
+
+msgid "Add member"
+msgstr "A?adir miembro"
+
+msgid "At"
+msgstr "Fecha"
+
+msgid "Audit"
+msgstr "Auditor?a"
+
+msgid "Entity"
+msgstr "Entidad"
+
+msgid "Filter"
+msgstr "Filtrar"
+
+msgid "Group"
+msgstr "Grupo"
+
+msgid "Groups"
+msgstr "Grupos"
+
+msgid "Member"
+msgstr "Miembro"
+
+msgid "No audit rows yet."
+msgstr "A?n no hay registros de auditor?a."
+
+msgid "No groups yet."
+msgstr "A?n no hay grupos."
+
+msgid "No members yet."
+msgstr "A?n no hay miembros."
+
+msgid "No permissions yet."
+msgstr "A?n no hay permisos."
+
+msgid "Parent"
+msgstr "Padre"
+
+msgid "Permission"
+msgstr "Permiso"
+
+msgid "Remove"
+msgstr "Quitar"
+
+msgid "Resource"
+msgstr "Recurso"

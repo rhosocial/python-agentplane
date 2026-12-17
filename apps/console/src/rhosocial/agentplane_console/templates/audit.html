@@ -1,0 +1,35 @@
+{% extends "base.html" %}
+{% block title %}{{ gettext("Audit") }}{% endblock %}
+{% block content %}
+<form method="get" action="/audit" class="inline search">
+  <input name="action" value="{{ action }}" placeholder="{{ gettext('Action') }}" aria-label="{{ gettext('Action') }}">
+  <input name="entity_type" value="{{ entity_type }}" placeholder="{{ gettext('Entity') }}" aria-label="{{ gettext('Entity') }}">
+  <button class="button" type="submit">{{ gettext("Filter") }}</button>
+</form>
+{% if error %}
+<p class="error">{{ error }}</p>
+{% elif rows %}
+<table class="table">
+  <thead>
+    <tr>
+      <th>{{ gettext("At") }}</th>
+      <th>{{ gettext("Action") }}</th>
+      <th>{{ gettext("Entity") }}</th>
+      <th>{{ gettext("Actor") }}</th>
+    </tr>
+  </thead>
+  <tbody>
+    {% for row in rows %}
+    <tr>
+      <td><time datetime="{{ row.at }}">{{ row.at }}</time></td>
+      <td class="mono">{{ row.action }}</td>
+      <td>{{ row.entity_type }} <span class="muted">{{ row.entity_id }}</span></td>
+      <td>{{ row.actor_user_id if row.actor_user_id is not none else "?" }}</td>
+    </tr>
+    {% endfor %}
+  </tbody>
+</table>
+{% else %}
+<p class="empty">{{ gettext("No audit rows yet.") }}</p>
+{% endif %}
+{% endblock %}

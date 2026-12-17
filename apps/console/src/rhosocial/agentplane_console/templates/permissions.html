@@ -1,0 +1,27 @@
+{% extends "base.html" %}
+{% block title %}{{ gettext("Permissions") }}{% endblock %}
+{% block content %}
+{% if catalog %}
+<table class="table">
+  <thead>
+    <tr>
+      <th>{{ gettext("Permission") }}</th>
+      <th>{{ gettext("Resource") }}</th>
+      <th>{{ gettext("Action") }}</th>
+      <th>{{ gettext("Roles") }}</th>
+    </tr>
+  </thead>
+  <tbody>
+    {% for permission in catalog %}
+    <tr>
+      <td class="mono">{{ permission.name }}</td>
+      <td>{{ permission.description or "—" }}</td>
+      <td>{{ permission.roles }}</td>
+    </tr>
+    {% endfor %}
+  </tbody>
+</table>
+{% else %}
+<p class="empty">{{ gettext("No permissions yet.") }}</p>
+{% endif %}
+{% endblock %}

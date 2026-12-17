@@ -1,0 +1,49 @@
+{% extends "base.html" %}
+{% block title %}{{ group.name }}{% endblock %}
+{% block heading %}{{ group.name }}{% endblock %}
+{% block content %}
+<p class="muted">
+  {{ gettext("Parent") }}: {{ group.parent or "—" }} ·
+  {{ gettext("Roles") }}: {{ group.roles }}
+</p>
+{% if members %}
+<table class="table">
+  <thead>
+    <tr>
+      <th>{{ gettext("Member") }}</th>
+      <th>{{ gettext("Account") }}</th>
+      <th></th>
+    </tr>
+  </thead>
+  <tbody>
+    {% for member in members %}
+    <tr>
+      <td class="mono">#{{ member.user_id }}</td>
+      <td>{{ member.label }}</td>
+      <td>
+        {% if 'console.groups:write' in permissions %}
+        <form method="post" action="/groups/{{ group.id }}/members/{{ member.user_id }}" class="inline">
+          <input type="hidden" name="{{ csrf_field }}" value="{{ csrf_token }}">
+          <button class="button danger" name="action" value="remove">{{ gettext("Remove") }}</button>
+        </form>
+        {% else %}<span class="muted">—</span>{% endif %}
+      </td>
+    </tr>
+    {% endfor %}
+  </tbody>
+</table>
+{% else %}
+<p class="empty">{{ gettext("No members yet.") }}</p>
+{% endif %}
+
+{% if 'console.groups:write' in permissions %}
+<h2>{{ gettext("Add member") }}</h2>
+<form method="post" action="/groups/{{ group.id }}/members" class="inline">
+  <input type="hidden" name="{{ csrf_field }}" value="{{ csrf_token }}">
+  <select name="user_id" aria-label="{{ gettext('User') }}">
+    {% for user in users %}<option value="{{ user.id }}">#{{ user.id }}</option>{% endfor %}
+  </select>
+  <button class="button" type="submit">{{ gettext("Add") }}</button>
+</form>
+{% endif %}
+{% endblock %}

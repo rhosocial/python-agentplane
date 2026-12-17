@@ -20,6 +20,7 @@ from rhosocial.agentplane.security.base import Principal
 from rhosocial.agentplane.security.csrf.base import CsrfConfig, check, cookie_header
 from rhosocial.agentplane.shell.web.base import Page
 
+from .access import AccessPolicy, ConsolePermissions
 from .i18n import DEFAULT_LOCALE, LANGUAGES, Translations
 from .registry import AppRegistry
 from .settings import ConsoleSettings
@@ -39,9 +40,13 @@ class ConsolePages:
         registry: AppRegistry | None = None,
         widgets: WidgetService | None = None,
         identity: Any = None,
+        access: AccessPolicy | None = None,
         csrf: CsrfConfig | None = None,
     ) -> None:
         self.settings = settings
+        self.access = access or AccessPolicy(
+            admin_scope=settings.admin_scope, admin_role=settings.admin_role
+        )
         self.directory = directory
         self.identity = identity
         self.widgets = widgets or WidgetService()
@@ -53,26 +58,27 @@ class ConsolePages:
 
     def is_admin(self, principal: Principal | None) -> bool:
         """A principal may use the console when its token or realm says so."""
-        if principal is None:
-            return False
-        if self.settings.admin_scope and self.settings.admin_scope in principal.scopes:
-            return True
-        claims = dict(getattr(principal, "claims", None) or {})
-        roles = (claims.get("realm_access") or {}).get("roles") or ()
-        return bool(self.settings.admin_role) and self.settings.admin_role in roles
+        return self.access.is_admin(principal)
 
-    def refuse(self, principal: Principal | None, url: str) -> Page | None:
+    def refuse(
+        self,
+        principal: Principal | None,
+        url: str,
+        permission: str = ConsolePermissions.APPS_READ,
+    ) -> Page | None:
         """The redirect or refusal a visitor gets, or ``None`` when allowed."""
-        if self.is_admin(principal):
-            return None
-        if principal is None and self.settings.login_url:
-            separator = "&" if "?" in self.settings.login_url else "?"
-            return Page(
-                body="",
-                status=303,
-                headers={"Location": f"{self.settings.login_url}{separator}next={url}"},
-            )
-        return self.error(locale=DEFAULT_LOCALE, status=403)
+        if principal is None:
+            if self.settings.login_url:
+                separator = "&" if "?" in self.settings.login_url else "?"
+                return Page(
+                    body="",
+                    status=303,
+                    headers={"Location": f"{self.settings.login_url}{separator}next={url}"},
+                )
+            return self.error(locale=DEFAULT_LOCALE, status=403)
+        if not self.access.can(principal, permission):
+            return self.error(locale=DEFAULT_LOCALE, status=403)
+        return None
 
     # --- pages --------------------------------------------------------------
 
@@ -84,7 +90,7 @@ class ConsolePages:
         url: str,
         token: str = "",
     ) -> Page:
-        refused = self.refuse(principal, url)
+        refused = self.refuse(principal, url, ConsolePermissions.APPS_READ)
         if refused is not None:
             return refused
         cards = await self.registry.cards()
@@ -96,6 +102,7 @@ class ConsolePages:
         )
         return self.render(
             "index.html",
+            principal=principal,
             locale=locale,
             active="/",
             next_path="/",
@@ -105,11 +112,12 @@ class ConsolePages:
         )
 
     async def applications(self, principal: Principal | None, *, locale: str, url: str) -> Page:
-        refused = self.refuse(principal, url)
+        refused = self.refuse(principal, url, ConsolePermissions.APPS_READ)
         if refused is not None:
             return refused
         return self.render(
             "apps.html",
+            principal=principal,
             locale=locale,
             active="/apps",
             next_path="/apps",
@@ -117,26 +125,29 @@ class ConsolePages:
         )
 
     async def users(self, principal: Principal | None, *, locale: str, url: str) -> Page:
-        refused = self.refuse(principal, url)
+        refused = self.refuse(principal, url, ConsolePermissions.USERS_READ)
         if refused is not None:
             return refused
         rows, roles = await self.organisation()
         return self.render(
             "users.html",
+            principal=principal,
             locale=locale,
             active="/users",
             next_path="/users",
             users=rows,
             roles=roles,
+            accounts=await self.accounts_by_subject(),
         )
 
     async def roles(self, principal: Principal | None, *, locale: str, url: str) -> Page:
-        refused = self.refuse(principal, url)
+        refused = self.refuse(principal, url, ConsolePermissions.ROLES_READ)
         if refused is not None:
             return refused
         rows, _roles = await self.organisation()
         return self.render(
             "roles.html",
+            principal=principal,
             locale=locale,
             active="/roles",
             next_path="/roles",
@@ -154,7 +165,7 @@ class ConsolePages:
         url: str,
     ) -> Page:
         """Add or remove one role; a form post always answers with a redirect."""
-        refused = self.refuse(principal, url)
+        refused = self.refuse(principal, url, ConsolePermissions.USERS_WRITE)
         if refused is not None:
             return refused
         if not check(self.csrf, method="POST", cookie=csrf_cookie, form=form):
@@ -163,12 +174,13 @@ class ConsolePages:
         if self.directory is None or not role:
             return Page(body="", status=303, headers={"Location": "/users"})
         revoke = form.get("action") == "revoke"
-        if revoke:
+        changed = (
             await self.directory.revoke(user_id, role)
-        else:
-            await self.directory.assign(user_id, role)
+            if revoke
+            else await self.directory.assign(user_id, role)
+        )
         audit = getattr(self.directory, "audit", None)
-        if audit is not None:
+        if changed and audit is not None:
             await audit(
                 actor_subject=getattr(principal, "subject", None),
                 action="role.revoke" if revoke else "role.assign",
@@ -187,12 +199,13 @@ class ConsolePages:
         search: str = "",
     ) -> Page:
         """The Keycloak accounts, when administration is configured."""
-        refused = self.refuse(principal, url)
+        refused = self.refuse(principal, url, ConsolePermissions.USERS_READ)
         if refused is not None:
             return refused
         if self.identity is None:
             return self.render(
                 "accounts.html",
+                principal=principal,
                 locale=locale,
                 active="/accounts",
                 next_path="/accounts",
@@ -207,6 +220,7 @@ class ConsolePages:
         except Exception as exc:  # noqa: BLE001 - the page reports the failure
             return self.render(
                 "accounts.html",
+                principal=principal,
                 locale=locale,
                 active="/accounts",
                 next_path="/accounts",
@@ -218,6 +232,7 @@ class ConsolePages:
             )
         return self.render(
             "accounts.html",
+            principal=principal,
             locale=locale,
             next_path="/accounts",
             identity_ready=True,
@@ -236,7 +251,7 @@ class ConsolePages:
         locale: str,
         url: str,
     ) -> Page:
-        refused = self.refuse(principal, url)
+        refused = self.refuse(principal, url, ConsolePermissions.USERS_WRITE)
         if refused is not None:
             return refused
         if not check(self.csrf, method="POST", cookie=csrf_cookie, form=form):
@@ -245,7 +260,7 @@ class ConsolePages:
             return Page(body="", status=303, headers={"Location": "/accounts"})
         enabled = form.get("enabled") == "yes"
         await self.identity.set_enabled(user_id, enabled)
-        await self.audit(
+        await self.record_audit(
             principal,
             action="account.enable" if enabled else "account.disable",
             entity_type="account",
@@ -263,7 +278,7 @@ class ConsolePages:
         locale: str,
         url: str,
     ) -> Page:
-        refused = self.refuse(principal, url)
+        refused = self.refuse(principal, url, ConsolePermissions.USERS_WRITE)
         if refused is not None:
             return refused
         if not check(self.csrf, method="POST", cookie=csrf_cookie, form=form):
@@ -276,7 +291,7 @@ class ConsolePages:
             await self.identity.revoke_role(user_id, role)
         else:
             await self.identity.grant_role(user_id, role)
-        await self.audit(
+        await self.record_audit(
             principal,
             action="account.role.revoke" if revoke else "account.role.grant",
             entity_type="account",
@@ -284,7 +299,7 @@ class ConsolePages:
         )
         return Page(body="", status=303, headers={"Location": "/accounts"})
 
-    async def audit(
+    async def record_audit(
         self,
         principal: Principal | None,
         *,
@@ -304,6 +319,141 @@ class ConsolePages:
             fallback_path=self.settings.audit_fallback or None,
         )
 
+    async def groups(self, principal: Principal | None, *, locale: str, url: str) -> Page:
+        refused = self.refuse(principal, url, ConsolePermissions.GROUPS_READ)
+        if refused is not None:
+            return refused
+        rows = await self.group_rows()
+        return self.render(
+            "groups.html",
+            principal=principal,
+            locale=locale,
+            active="/groups",
+            next_path="/groups",
+            groups=rows,
+        )
+
+    async def group_detail(
+        self,
+        group_id: int,
+        *,
+        principal: Principal | None,
+        locale: str,
+        url: str,
+    ) -> Page:
+        refused = self.refuse(principal, url, ConsolePermissions.GROUPS_READ)
+        if refused is not None:
+            return refused
+        rows = await self.group_rows()
+        group = next((row for row in rows if row.id == group_id), None)
+        if group is None:
+            return self.error(locale=locale, status=404)
+        members = await self.group_members(group_id)
+        users = (await self.organisation())[0]
+        return self.render(
+            "group.html",
+            principal=principal,
+            locale=locale,
+            active="/groups",
+            next_path=f"/groups/{group_id}",
+            group=group,
+            groups=rows,
+            members=members,
+            users=users,
+        )
+
+    async def permissions(self, principal: Principal | None, *, locale: str, url: str) -> Page:
+        refused = self.refuse(principal, url, ConsolePermissions.ROLES_READ)
+        if refused is not None:
+            return refused
+        return self.render(
+            "permissions.html",
+            principal=principal,
+            locale=locale,
+            active="/permissions",
+            next_path="/permissions",
+            catalog=await self.permission_rows(),
+        )
+
+    async def audit(
+        self,
+        principal: Principal | None,
+        *,
+        locale: str,
+        url: str,
+        action: str = "",
+        entity_type: str = "",
+        limit: int = 100,
+    ) -> Page:
+        refused = self.refuse(principal, url, ConsolePermissions.AUDIT_READ)
+        if refused is not None:
+            return refused
+        rows, error = await self.audit_page(action=action, entity_type=entity_type, limit=limit)
+        return self.render(
+            "audit.html",
+            principal=principal,
+            locale=locale,
+            active="/audit",
+            next_path="/audit",
+            rows=rows,
+            action=action,
+            entity_type=entity_type,
+            error=error,
+        )
+
+    async def add_group_member(
+        self,
+        group_id: int,
+        *,
+        principal: Principal | None,
+        form: dict[str, str],
+        csrf_cookie: str | None,
+        locale: str,
+        url: str,
+    ) -> Page:
+        refused = self.refuse(principal, url, ConsolePermissions.GROUPS_WRITE)
+        if refused is not None:
+            return refused
+        if not check(self.csrf, method="POST", cookie=csrf_cookie, form=form):
+            return Page(body="CSRF token missing or mismatched.", status=403)
+        try:
+            user_id = int(form.get("user_id", ""))
+        except ValueError:
+            return Page(body="", status=303, headers={"Location": f"/groups/{group_id}"})
+        if self.directory is not None and await self.directory.add_member(group_id, user_id):
+            await self.record_audit(
+                principal,
+                action="group.member.add",
+                entity_type="group_member",
+                entity_id=f"{group_id}:{user_id}",
+            )
+        return Page(body="", status=303, headers={"Location": f"/groups/{group_id}"})
+
+    async def remove_group_member(
+        self,
+        group_id: int,
+        user_id: int,
+        *,
+        principal: Principal | None,
+        form: dict[str, str],
+        csrf_cookie: str | None,
+        locale: str,
+        url: str,
+    ) -> Page:
+        refused = self.refuse(principal, url, ConsolePermissions.GROUPS_WRITE)
+        if refused is not None:
+            return refused
+        if not check(self.csrf, method="POST", cookie=csrf_cookie, form=form):
+            return Page(body="CSRF token missing or mismatched.", status=403)
+        if self.directory is not None and await self.directory.remove_member(group_id, user_id):
+            await self.record_audit(
+                principal,
+                action="group.member.remove",
+                entity_type="group_member",
+                entity_id=f"{group_id}:{user_id}",
+            )
+        return Page(body="", status=303, headers={"Location": f"/groups/{group_id}"})
+
     # --- values -------------------------------------------------------------
 
     async def counts(self) -> dict[str, int]:
@@ -322,7 +472,63 @@ class ConsolePages:
         except Exception:  # noqa: BLE001 - a page may be empty, not broken
             return (), ()
 
-    def render(self, template: str, *, locale: str, next_path: str, **context: Any) -> Page:
+    async def accounts_by_subject(self) -> dict[str, Any]:
+        """Keycloak accounts keyed by subject, when administration is configured."""
+        if self.identity is None:
+            return {}
+        try:
+            return {account.id: account for account in await self.identity.users()}
+        except Exception:  # noqa: BLE001 - the page shows local identities only
+            return {}
+
+    async def group_rows(self) -> tuple[Any, ...]:
+        if self.directory is None:
+            return ()
+        try:
+            return await self.directory.groups()
+        except Exception:  # noqa: BLE001 - an empty page is not a broken one
+            return ()
+
+    async def group_members(self, group_id: int) -> tuple[Any, ...]:
+        if self.directory is None:
+            return ()
+        try:
+            return await self.directory.group_members(group_id)
+        except Exception:  # noqa: BLE001
+            return ()
+
+    async def permission_rows(self) -> tuple[Any, ...]:
+        if self.directory is None:
+            return ()
+        try:
+            return await self.directory.permissions()
+        except Exception:  # noqa: BLE001
+            return ()
+
+    async def audit_page(
+        self, *, action: str, entity_type: str, limit: int
+    ) -> tuple[tuple[Any, ...], str]:
+        if self.directory is None:
+            return (), ""
+        try:
+            return (
+                await self.directory.audit_rows(
+                    limit=limit, action=action, entity_type=entity_type
+                ),
+                "",
+            )
+        except Exception as exc:  # noqa: BLE001 - the page reports the failure
+            return (), str(exc)[:240]
+
+    def render(
+        self,
+        template: str,
+        *,
+        locale: str,
+        next_path: str,
+        principal: Principal | None = None,
+        **context: Any,
+    ) -> Page:
         token = self.csrf.issue()
         body = (
             self.environment(locale)
@@ -333,6 +539,7 @@ class ConsolePages:
                 next_path=next_path,
                 csrf_field=self.csrf.form_field,
                 csrf_token=token,
+                permissions=self.access.permissions(principal),
                 **context,
             )
         )
@@ -350,6 +557,7 @@ class ConsolePages:
                 languages=LANGUAGES,
                 next_path="/",
                 status=status,
+                permissions=frozenset(),
             )
         )
         return Page(body=body, status=status)
