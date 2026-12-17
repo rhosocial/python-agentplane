@@ -9,6 +9,7 @@ assembly time, so a page never branches on a missing variable.
 
 from __future__ import annotations
 
+import dataclasses
 import os
 from dataclasses import dataclass
 
@@ -33,6 +34,10 @@ class ConsoleSettings:
     apps: tuple[str, ...] = ()
     #: How long a pulled manifest is reused, in seconds.
     cache_seconds: int = 60
+
+    #: An optional settings document (JSON or TOML) read after the
+    #: environment and before the system table: the middle layer.
+    config_file: str = ""
 
     #: Where the console listens.
     host: str = "127.0.0.1"
@@ -84,6 +89,7 @@ class ConsoleSettings:
             directory_token=os.getenv("CONSOLE_DIRECTORY_TOKEN", ""),
             master_key=os.getenv("CONSOLE_MASTER_KEY", ""),
             cache_seconds=int(os.getenv("CONSOLE_APP_CACHE_SECONDS", "60")),
+            config_file=os.getenv("CONSOLE_CONFIG_FILE", ""),
             host=os.getenv("CONSOLE_HOST", "127.0.0.1"),
             port=int(os.getenv("CONSOLE_PORT", "8090")),
             db_host=os.getenv("CONSOLE_DB_HOST", os.getenv("USER_DB_HOST", "localhost")),
@@ -94,6 +100,25 @@ class ConsoleSettings:
             db_sslmode=os.getenv("CONSOLE_DB_SSLMODE", os.getenv("USER_DB_SSLMODE", "prefer")),
             db_schema=os.getenv("CONSOLE_DB_SCHEMA", os.getenv("USER_DB_SCHEMA", "public")),
         )
+
+    @classmethod
+    def from_sources(cls) -> ConsoleSettings:
+        """Bootstrap from the environment, then let a file refine it.
+
+        The full order is defaults < environment < file < system table: the
+        environment starts the process (it names the database), the file is the
+        deployment's description, and the table is the operator's latest word
+        (applied by :meth:`ConfigStore.overridden` once the database is open).
+        Without ``CONSOLE_CONFIG_FILE`` this is exactly :meth:`from_env`.
+        """
+        from rhosocial.agentplane.core.settings import FileSettings
+
+        settings = cls.from_env()
+        if not settings.config_file:
+            return settings
+        values = FileSettings(settings.config_file).values()
+        known = {name: value for name, value in values.items() if name in cls.__dataclass_fields__}
+        return dataclasses.replace(settings, **known)
 
     def keycloak(self) -> tuple[str, str]:
         """(base URL, realm): the explicit values, or what the issuer names."""

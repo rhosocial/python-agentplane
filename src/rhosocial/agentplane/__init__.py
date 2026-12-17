@@ -33,7 +33,13 @@ from .actions import (
 )
 from .context import ActionContext, Outcome, outcome_from
 from .core.build import BuildInfo, build_info
-from .core.settings import SettingsProvider, settings_from_mapping
+from .core.settings import (
+    FileSettings,
+    LayeredSettings,
+    MappingSettings,
+    SettingsProvider,
+    settings_from_mapping,
+)
 from .core.storage.base import SchemaState, TablePrefix
 from .errors import (
     AgentplaneError,
@@ -249,6 +255,9 @@ __all__ = [
     "outcome_from",
     "BuildInfo",
     "build_info",
+    "FileSettings",
+    "LayeredSettings",
+    "MappingSettings",
     "SettingsProvider",
     "settings_from_mapping",
     "SchemaState",

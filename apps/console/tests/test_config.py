@@ -229,3 +229,23 @@ async def test_the_pydantic_source_reads_the_table(backend: Any) -> None:
     assert source() == {"port": 8091, "login_url": "https://x/auth"}
     assert source.get_field_value(None, "port") == (8091, "port", False)
     assert _Deployment(**source()).port == 8091
+
+
+def test_a_settings_file_refines_the_bootstrap(tmp_path: Path, monkeypatch: Any) -> None:
+    path = tmp_path / "console.json"
+    path.write_text(
+        json.dumps({"port": 8091, "audience": "console", "unknown": 1}),
+        encoding="utf-8",
+    )
+    monkeypatch.setenv("CONSOLE_CONFIG_FILE", str(path))
+
+    settings = ConsoleSettings.from_sources()
+
+    assert settings.port == 8091
+    assert settings.audience == "console"
+
+
+def test_without_a_file_the_bootstrap_is_unchanged(monkeypatch: Any) -> None:
+    monkeypatch.delenv("CONSOLE_CONFIG_FILE", raising=False)
+
+    assert ConsoleSettings.from_sources() == ConsoleSettings.from_env()

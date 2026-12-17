@@ -78,6 +78,7 @@ Configuration (`CONSOLE_*`):
 | `CONSOLE_KEYCLOAK_URL` | from the issuer | the Keycloak root |
 | `CONSOLE_AUDIT_FALLBACK` | empty | JSONL file for audit rows the database refuses |
 | `CONSOLE_MASTER_KEY` | empty | Fernet key(s) encrypting secrets in the settings table; the first encrypts, all decrypt (rotation) |
+| `CONSOLE_CONFIG_FILE` | empty | a JSON or TOML settings document read between the environment and the table |
 | `CONSOLE_DB_*` | `USER_DB_*` | the shared identity database |
 
 ### System configuration table
@@ -85,8 +86,21 @@ Configuration (`CONSOLE_*`):
 Settings that change between deployments (and between restarts) live in the
 `system_settings` table instead of the environment: `agentplane-console config`
 reads and writes them, and `agentplane-console db migrate` creates the table.
-The environment keeps only bootstrap values (database, bind address, TLS files,
-master key).
+
+Sources are layered, later ones winning:
+
+```
+defaults  <  environment (bootstrap: database, bind address, TLS, master key)
+          <  CONSOLE_CONFIG_FILE (JSON or TOML, optional)
+          <  system_settings (the operator's latest word)
+```
+
+Any layer can be omitted: with no file and no table rows the console is exactly
+what the environment says, and a deployment that prefers a file over the table
+just leaves the table empty. The framework ships the providers themselves
+(`MappingSettings`, `FileSettings`, `LayeredSettings`, `SettingsProvider`); the
+database-backed one is this console's (`ConfigStore`), and a deployment can add
+its own without touching the pages.
 
 | Command | What it does |
 |---|---|

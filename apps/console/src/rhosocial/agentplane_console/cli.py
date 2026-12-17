@@ -38,7 +38,7 @@ class ConsoleCommand:
         if not raw or raw[0].startswith("-") or raw[0] not in self.COMMANDS:
             raw = ["serve", *raw]
         args = self.parser().parse_args(raw)
-        settings = ConsoleSettings.from_env()
+        settings = ConsoleSettings.from_sources()
         command = getattr(args, "command", None) or "serve"
         if command == "serve":
             if getattr(args, "host", None):
@@ -135,7 +135,15 @@ class ConsoleCommand:
 
         backend = await self.connect(settings)
         try:
+            from .config import ConfigStore, SecretCodec
             from .org import UserDirectory
+
+            try:
+                settings = await ConfigStore(
+                    backend, codec=SecretCodec.from_environment(settings.master_key)
+                ).overridden(settings)
+            except Exception as exc:  # noqa: BLE001 - the bootstrap still serves
+                sys.stderr.write(f"system settings not applied: {exc}\n")
 
             application = FastApiConsole(settings, directory=UserDirectory(backend)).build()
             server = uvicorn.Server(

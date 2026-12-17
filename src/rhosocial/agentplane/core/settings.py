@@ -13,8 +13,10 @@ This module is the neutral layer shared by both tracks: no I/O, no await.
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+import json
+from collections.abc import Mapping, Sequence
 from dataclasses import MISSING, fields, is_dataclass
+from pathlib import Path
 from typing import Any, Protocol, TypeVar
 
 from ..errors import ValidationError
@@ -29,6 +31,66 @@ class SettingsProvider(Protocol):
     def values(self) -> Mapping[str, Any]:
         """Every configured value; a missing key means "use the default"."""
         ...
+
+
+class MappingSettings(SettingsProvider):
+    """A provider over one mapping already in hand (tests, embedded callers)."""
+
+    def __init__(self, values: Mapping[str, Any] | None = None) -> None:
+        self._values = dict(values or {})
+
+    def values(self) -> Mapping[str, Any]:
+        return dict(self._values)
+
+
+class FileSettings(SettingsProvider):
+    """A provider over one document: JSON, or TOML where the runtime has it.
+
+    The suffix decides (``.json`` / ``.toml``); a document is a flat mapping of
+    setting name to value. Nothing is read until :meth:`values` is called, so
+    constructing one is free and a missing file is one error, not an import.
+    """
+
+    def __init__(self, path: str | Path) -> None:
+        self._path = Path(path)
+
+    @property
+    def path(self) -> Path:
+        return self._path
+
+    def values(self) -> Mapping[str, Any]:
+        text = self._path.read_text(encoding="utf-8")
+        if self._path.suffix.lower() == ".toml":
+            try:
+                import tomllib
+            except ImportError as exc:  # Python 3.10
+                raise RuntimeError(
+                    "reading TOML settings needs Python 3.11+ (tomllib)"
+                ) from exc
+            document = tomllib.loads(text)
+        else:
+            document = json.loads(text)
+        if not isinstance(document, dict):
+            raise ValueError(f"{self._path}: a settings document is an object")
+        return document
+
+
+class LayeredSettings(SettingsProvider):
+    """Several providers as one: later providers win.
+
+    The usual order is defaults < file < environment < database, which is also
+    how a deployment explains itself: the file is the checked-in description,
+    the environment the machine, the database the operator's latest word.
+    """
+
+    def __init__(self, providers: Sequence[SettingsProvider]) -> None:
+        self._providers = tuple(providers)
+
+    def values(self) -> Mapping[str, Any]:
+        merged: dict[str, Any] = {}
+        for provider in self._providers:
+            merged.update(provider.values())
+        return merged
 
 
 def _coerce(raw: Any, annotation: Any) -> Any:
