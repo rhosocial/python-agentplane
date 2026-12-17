@@ -50,6 +50,10 @@ Caddy binds public ports; the other services are internal or bound to
 | `backup/backup.sh` | timestamped `pg_dump` of all three databases, N-day retention |
 | `backup/restore.md` | restore procedure, including a non-destructive rehearsal |
 
+A deployment that also runs the management console adds an override from
+`deploy/profiles/` (`unified`, or `independent` for a projected directory);
+see `deploy/profiles/README.md` for the extra hostname and cookie setting.
+
 ## Prerequisites
 
 - Docker Engine or Docker Desktop with Compose v2.
