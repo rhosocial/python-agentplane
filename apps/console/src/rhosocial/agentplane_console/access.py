@@ -32,6 +32,9 @@ class ConsolePermissions:
     GROUPS_READ = "console.groups:read"
     GROUPS_WRITE = "console.groups:write"
     AUDIT_READ = "console.audit:read"
+    #: The service token a business app reads the directory snapshot with.
+    #: Not a page permission: it is what the control plane issues to machines.
+    DIRECTORY_READ = "directory:read"
     ADMIN = "console.admin:admin"
 
     #: Every permission a principal can hold. An administrator holds all of them.
@@ -44,6 +47,7 @@ class ConsolePermissions:
             GROUPS_READ,
             GROUPS_WRITE,
             AUDIT_READ,
+            DIRECTORY_READ,
             ADMIN,
         }
     )

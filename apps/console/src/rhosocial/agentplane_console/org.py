@@ -32,6 +32,15 @@ from typing import TYPE_CHECKING
 from rhosocial.user.audit.models import AsyncAuditLog
 from rhosocial.user.identity.federation import AsyncExternalIdentity
 from rhosocial.user.identity.models import AsyncUser
+from rhosocial.user.integration.directory import (
+    DirectoryDeletion,
+    DirectoryGroup,
+    DirectoryMembership,
+    DirectorySnapshot,
+    DirectoryUser,
+    PermissionCatalogEntry,
+)
+from rhosocial.user.integration.tombstones import AsyncDirectoryDeletionRow
 from rhosocial.user.rbac.groups import AsyncGroup, AsyncGroupRole, AsyncUserGroup
 from rhosocial.user.rbac.models import (
     AsyncPermission,
@@ -135,7 +144,11 @@ class UserDirectory:
         AsyncUserGroup,
         AsyncGroupRole,
         AsyncAuditLog,
+        AsyncDirectoryDeletionRow,
     )
+
+    #: The epoch every stored instant is measured against, for ``version``.
+    EPOCH = datetime(1970, 1, 1, tzinfo=timezone.utc)
 
     def __init__(self, backend: AsyncStorageBackend) -> None:
         self._backend = backend
@@ -251,6 +264,125 @@ class UserDirectory:
                     roles=grants.get(row.id, 0),
                 )
                 for row in rows
+            )
+
+    async def snapshot(self, since: int = 0) -> DirectorySnapshot:
+        """The directory as one protocol-independent snapshot.
+
+        Users, groups, memberships and permissions are always sent whole: an
+        entity row carries its own ``updated_at``, so a client can tell what is
+        new by comparing timestamps. Only removals need help -- the row is gone
+        -- which is what ``directory_deletions`` records; *since* (epoch
+        microseconds, ``0`` for "from the beginning") narrows exactly that list.
+
+        ``version`` is the newest instant any relevant row carries: entity
+        updates through ``updated_at``, removals through the tombstones. It is
+        rounded to the integer the contract uses, so passing it back as *since*
+        asks for every tombstone the client has not applied.
+
+        ``full`` says whether this answer was asked for from the beginning.
+        """
+        async with self._binding():
+            accounts = sorted(await AsyncUser.query().all(), key=lambda row: row.id)
+            identities = sorted(
+                await AsyncExternalIdentity.query().all(),
+                key=lambda row: (row.user_id, row.provider, row.subject),
+            )
+            role_rows = await AsyncRole.query().all()
+            role_names = {role.id: role.name for role in role_rows}
+            user_links = await AsyncUserRole.query().all()
+            groups = sorted(await AsyncGroup.query().all(), key=lambda row: row.id)
+            group_links = await AsyncGroupRole.query().all()
+            memberships = sorted(
+                await AsyncUserGroup.query().all(),
+                key=lambda row: (row.group_id, row.user_id),
+            )
+            permissions = sorted(await AsyncPermission.query().all(), key=lambda row: row.name)
+            permission_links = await AsyncRolePermission.query().all()
+            tombstones = sorted(
+                await AsyncDirectoryDeletionRow.query().all(), key=lambda row: row.id
+            )
+
+            granted: dict[int, list[str]] = {}
+            for link in user_links:
+                name = role_names.get(link.role_id)
+                if name is not None:
+                    granted.setdefault(link.user_id, []).append(name)
+
+            by_user: dict[int, list[AsyncExternalIdentity]] = {}
+            for identity in identities:
+                by_user.setdefault(identity.user_id, []).append(identity)
+
+            users: list[DirectoryUser] = []
+            for account in accounts:
+                names = tuple(sorted(granted.get(account.id, ())))
+                # A user with no external identity is still listed, once, with
+                # empty provider and subject: its existence is a fact.
+                linked = by_user.get(account.id) or (None,)
+                for identity in linked:
+                    users.append(
+                        DirectoryUser(
+                            user_id=account.id,
+                            subject="" if identity is None else identity.subject,
+                            provider="" if identity is None else identity.provider,
+                            display_name=("" if identity is None else identity.display_name or ""),
+                            status=self._status(account),
+                            roles=names,
+                        )
+                    )
+
+            group_roles: dict[int, list[str]] = {}
+            for link in group_links:
+                name = role_names.get(link.role_id)
+                if name is not None:
+                    group_roles.setdefault(link.group_id, []).append(name)
+
+            instants = (
+                [self._epoch_micros(row.updated_at) for row in accounts]
+                + [self._epoch_micros(row.updated_at) for row in role_rows]
+                + [self._epoch_micros(row.updated_at) for row in groups]
+                + [self._epoch_micros(row.updated_at) for row in memberships]
+                + [self._epoch_micros(row.updated_at) for row in user_links]
+                + [self._epoch_micros(row.updated_at) for row in group_links]
+                + [self._epoch_micros(row.updated_at) for row in permission_links]
+                + [self._epoch_micros(row.occurred_at) for row in tombstones]
+            )
+
+            return DirectorySnapshot(
+                version=max(instants) if instants else 0,
+                full=since == 0,
+                users=tuple(users),
+                groups=tuple(
+                    DirectoryGroup(
+                        group_id=group.id,
+                        name=group.name,
+                        parent_id=group.parent_id,
+                        roles=tuple(sorted(group_roles.get(group.id, ()))),
+                    )
+                    for group in groups
+                ),
+                memberships=tuple(
+                    DirectoryMembership(group_id=row.group_id, user_id=row.user_id)
+                    for row in memberships
+                ),
+                permissions=tuple(
+                    PermissionCatalogEntry(
+                        name=row.name,
+                        resource=row.resource,
+                        action=row.action,
+                        effect=row.effect,
+                    )
+                    for row in permissions
+                ),
+                deletions=tuple(
+                    DirectoryDeletion(
+                        entity_type=row.entity_type,
+                        entity_id=row.entity_id,
+                        occurred_at=self._instant(row.occurred_at),
+                    )
+                    for row in tombstones
+                    if since == 0 or self._epoch_micros(row.occurred_at) > since
+                ),
             )
 
     async def audit_rows(
@@ -481,6 +613,36 @@ class UserDirectory:
             instant = value if value.tzinfo is not None else value.replace(tzinfo=timezone.utc)
             return instant.astimezone(timezone.utc).isoformat()
         return str(value)
+
+    @staticmethod
+    def _status(account: object) -> str:
+        """The account's stored status, or ``active`` when it carries none.
+
+        The identity row is deliberately minimal (an id and timestamps), so a
+        deployment without a status column still gets an answer that says what
+        the account is: active. A derived model with a status column wins.
+        """
+        return str(getattr(account, "status", "") or "active")
+
+    @classmethod
+    def _epoch_micros(cls, value: object) -> int:
+        """One stored instant as epoch microseconds (``0`` when unusable).
+
+        Integer arithmetic keeps the last microsecond intact; the value is
+        compared against, and handed back as, the contract's ``since``.
+        """
+        instant = value
+        if isinstance(instant, str):
+            try:
+                instant = datetime.fromisoformat(instant)
+            except ValueError:
+                return 0
+        if not isinstance(instant, datetime):
+            return 0
+        if instant.tzinfo is None:
+            instant = instant.replace(tzinfo=timezone.utc)
+        delta = instant.astimezone(timezone.utc) - cls.EPOCH
+        return (delta.days * 86_400 + delta.seconds) * 1_000_000 + delta.microseconds
 
     @staticmethod
     def _tally(keys: Iterable[int]) -> dict[int, int]:

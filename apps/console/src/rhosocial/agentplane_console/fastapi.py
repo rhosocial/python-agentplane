@@ -81,6 +81,7 @@ class FastApiConsole:
         csrf: Any = None,
     ) -> None:
         self.settings = settings
+        self.directory = directory
         self.identity = identity if identity is not None else self._admin_client()
         self.pages = ConsolePages(
             settings,
@@ -186,6 +187,23 @@ class FastApiConsole:
         @app.get("/healthz", include_in_schema=False)
         async def healthz() -> JSONResponse:
             return JSONResponse({"status": "ok"})
+
+        @app.get("/internal/directory/v1/snapshot", response_model=None)
+        async def directory_snapshot(
+            request: Request,
+            since: int = Query(0, ge=0),
+            full: bool = False,
+        ) -> Any:
+            """The control plane's directory contract, for service tokens.
+
+            This is not a page: a business app reads the snapshot with the
+            ``directory:read`` scope, applies it to its own projection and never
+            asks who a user is again. ``full`` is the operator's way of saying
+            "forget my cursor and send everything".
+            """
+            self.require(request, ConsolePermissions.DIRECTORY_READ)
+            snapshot = await self.directory.snapshot(since=0 if full else since)
+            return JSONResponse(snapshot.to_dict())
 
         @app.get("/", response_class=HTMLResponse)
         async def dashboard(request: Request) -> Any:
