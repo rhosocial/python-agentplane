@@ -29,3 +29,8 @@ Configuration (`CONSOLE_*`):
 | `CONSOLE_APPS` | empty | comma-separated base URLs of applications |
 | `CONSOLE_APP_CACHE_SECONDS` | `60` | how long a pulled manifest is reused |
 | `CONSOLE_DB_*` | `USER_DB_*` | the shared identity database |
+
+Two pieces live in Keycloak, not here: the user app's client needs an **audience
+mapper** for `console` (its access token is what this service verifies), and an
+administrator needs the realm role named by `CONSOLE_ADMIN_ROLE` (or a token
+carrying `CONSOLE_ADMIN_SCOPE`).
