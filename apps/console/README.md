@@ -129,6 +129,16 @@ The identity schema is the identity application's: `rar-user init` creates it,
 and the console only reads it. Starting the console against an empty database
 fails rather than creating a second copy of the tables.
 
+### Database ownership
+
+The console only owns and migrates its own tables (`system_settings`); the
+identity schema belongs to the user application. It never creates, migrates or
+administers the database of a domain application: each domain application
+brings its own database configuration and migrations. When a deployment
+actually shares one database, applications keep their own tables in their own
+schema or prefix them with the application namespace so names cannot collide,
+and no application shares tables or joins across another domain's tables.
+
 Three pieces live in Keycloak, not here:
 
 1. the user app's client needs an **audience mapper** for `console` (its access
