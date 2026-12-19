@@ -7,8 +7,8 @@
 #   docker compose -f deploy/stack/docker-compose.yml \
 #                  -f deploy/profiles/unified/docker-compose.yml up -d
 #
-# The console image is built from the checked-out sources (three named build
-# contexts, because none of the four packages is on an index at this version):
+# The console image is built from the checked-out sources (four named build
+# contexts, because none of the five packages is on an index at this version):
 
 services:
   console:
@@ -20,6 +20,7 @@ services:
         user: ../../../../python-user
         activerecord: ../../../../python-activerecord
         activerecord-postgres: ../../../../python-activerecord-postgres
+        webui: ../../../../agentplane-webui
     container_name: rhosocial-identity-console
     restart: unless-stopped
     environment:

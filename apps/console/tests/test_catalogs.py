@@ -16,11 +16,11 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
-from rhosocial.agentplane_console.i18n import (
+from rhosocial.agentplane_console.i18n import (  # noqa: E402
     LOCALES_DIR,
     ConsoleLocales,
     Translations,
-)  # noqa: E402
+)
 from rhosocial.agentplane_console.preview import PreviewPages  # noqa: E402
 
 #: Every msgid the templates and page objects ask for, in either quote style.

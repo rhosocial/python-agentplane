@@ -13,6 +13,7 @@ authors = [{ name = "Rho Social", email = "dev@rhosocial.org" }]
 dependencies = [
     "rhosocial-agentplane[web]",
     "rhosocial-user",
+    "rhosocial-webui",
     "rhosocial-activerecord-postgres",
     "babel",
     "fastapi",

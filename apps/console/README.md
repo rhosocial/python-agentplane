@@ -14,6 +14,11 @@ deployment installs it from this directory.
 - A machine surface (`/api/v1`) returns the same data as typed models, guarded
   by the same scopes the pages use.
 
+The pages load the shared `rhosocial-webui` stylesheets (`tokens.css`, then
+`base.css`) from `/static/webui` before the console's own `console.css`; the
+console sheet keeps only its components and reads the shared design tokens. Both
+packages ship their files, so a page renders on an isolated network (no CDN).
+
 Every page is one framework-neutral `pages.py` call; the FastAPI adapter only
 translates. The same pages render from fixtures, so a change can be reviewed
 without a database, Keycloak or an application:

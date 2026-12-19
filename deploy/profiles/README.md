@@ -49,8 +49,8 @@ docker compose -f deploy/stack/docker-compose.yml \
 ```
 
 The console image builds from the checked-out sources: the compose override
-passes `python-user`, `python-activerecord` and `python-activerecord-postgres`
-as named build contexts.
+passes `python-user`, `python-activerecord`, `python-activerecord-postgres` and
+`agentplane-webui` as named build contexts.
 
 ## Verify
 

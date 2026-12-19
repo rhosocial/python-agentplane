@@ -2,12 +2,13 @@
 #
 # The management console as a service image. Built from the python-agentplane
 # repository root, with the local siblings as named build contexts (none of the
-# four is on an index at the version this console needs):
+# five packages is on an index at the version this console needs):
 #
 #   docker build \
 #     --build-context user=../python-user \
 #     --build-context activerecord=../python-activerecord \
 #     --build-context activerecord-postgres=../python-activerecord-postgres \
+#     --build-context webui=../agentplane-webui \
 #     -f apps/console/Dockerfile -t rhosocial/agentplane-console:local .
 #
 # The deployment profiles in deploy/profiles/ pass those contexts from compose.
@@ -30,7 +31,8 @@ WORKDIR /app
 # cannot pull a release branch over the checked-out sources.
 COPY --from=activerecord . /build/activerecord
 COPY --from=activerecord-postgres . /build/activerecord-postgres
-RUN pip install --no-deps /build/activerecord /build/activerecord-postgres
+COPY --from=webui . /build/webui
+RUN pip install --no-deps /build/activerecord /build/activerecord-postgres /build/webui
 
 COPY --from=user . /build/user
 RUN pip install --no-deps /build/user

@@ -1,37 +1,9 @@
-:root {
-  --bg: #f7f8fa;
-  --surface: #ffffff;
-  --border: #e2e5ea;
-  --text: #1d2430;
-  --muted: #667085;
-  --accent: #2f6fed;
-  --danger: #c0392b;
-  --radius: 10px;
-}
-
-@media (prefers-color-scheme: dark) {
-  :root {
-    --bg: #12161d;
-    --surface: #1a2029;
-    --border: #2a3340;
-    --text: #e7ecf3;
-    --muted: #98a2b3;
-    --accent: #7aa2ff;
-    --danger: #ff8a80;
-  }
-}
-
-* { box-sizing: border-box; }
-
-body {
-  margin: 0;
-  background: var(--bg);
-  color: var(--text);
-  font: 15px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif;
-}
-
-a { color: var(--accent); text-decoration: none; }
-a:hover { text-decoration: underline; }
+/* apps/console/src/rhosocial/agentplane_console/static/console.css
+ *
+ * Console components only. Design tokens come from rhosocial-webui's
+ * tokens.css; element styles (body, links, headings, form controls, tables,
+ * .muted, .mono) come from its base.css. Both are served at /static/webui.
+ */
 
 .topbar { background: var(--surface); border-block-end: 1px solid var(--border); }
 .topbar__inner {
@@ -43,15 +15,8 @@ a:hover { text-decoration: underline; }
 .nav { display: flex; gap: 1rem; margin-inline-start: auto; }
 .nav__link { color: var(--muted); padding-block: 0.25rem; }
 .nav__link.is-active { color: var(--text); border-block-end: 2px solid var(--accent); }
-.locale {
-  background: var(--surface); color: var(--text);
-  border: 1px solid var(--border); border-radius: var(--radius);
-  padding: 0.25rem 0.5rem;
-}
 
 .container { max-inline-size: 1100px; margin: 0 auto; padding: 1.5rem 1.25rem 3rem; }
-h1 { font-size: 1.6rem; margin: 0 0 1.25rem; }
-h2 { font-size: 1.15rem; margin: 1.75rem 0 0.75rem; }
 
 .stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 0.75rem; }
 .stat {
@@ -73,32 +38,25 @@ h2 { font-size: 1.15rem; margin: 1.75rem 0 0.75rem; }
 .facts dd { margin: 0; }
 
 .table {
-  inline-size: 100%; border-collapse: collapse; background: var(--surface);
-  border: 1px solid var(--border); border-radius: var(--radius); overflow: hidden;
+  background: var(--surface); border: 1px solid var(--border);
+  border-radius: var(--radius); overflow: hidden;
 }
-.table th, .table td { text-align: start; padding: 0.6rem 0.75rem; border-block-end: 1px solid var(--border); vertical-align: top; }
-.table th { color: var(--muted); font-weight: 600; font-size: 0.85rem; }
 .table tr:last-child td { border-block-end: 0; }
 .table tr.is-unreachable td { background: color-mix(in srgb, var(--danger) 8%, transparent); }
 
 .tag {
-  display: inline-block; margin: 0 0.25rem 0.25rem 0; padding: 0.1rem 0.45rem;
-  border: 1px solid var(--border); border-radius: 999px; font-size: 0.8rem;
+  display: inline-block; margin-block: 0 0.25rem; margin-inline: 0 0.25rem;
+  padding: 0.1rem 0.45rem; border: 1px solid var(--border);
+  border-radius: 999px; font-size: 0.8rem;
 }
 
 .inline { display: flex; gap: 0.35rem; align-items: center; flex-wrap: wrap; margin: 0; }
-.inline select {
-  background: var(--surface); color: var(--text);
-  border: 1px solid var(--border); border-radius: 7px; padding: 0.25rem 0.4rem;
-}
 .button {
-  background: var(--accent); color: #fff; border: 0; border-radius: 7px;
+  background: var(--accent); color: #fff; border: 0; border-radius: var(--radius-sm);
   padding: 0.3rem 0.65rem; font-size: 0.85rem; cursor: pointer;
 }
 .button.danger { background: var(--danger); }
 
-.mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 0.85rem; }
-.muted { color: var(--muted); }
 .empty { color: var(--muted); background: var(--surface); border: 1px dashed var(--border); border-radius: var(--radius); padding: 1rem; }
 .error { color: var(--danger); }
 .link { display: inline-block; margin-block-start: 0.5rem; }
@@ -107,12 +65,8 @@ h2 { font-size: 1.15rem; margin: 1.75rem 0 0.75rem; }
 
 .items { list-style: none; margin: 0.5rem 0 0; padding: 0; display: grid; gap: 0.5rem; }
 .item { padding-inline-start: 0.5rem; border-inline-start: 3px solid var(--border); }
-.item--warn { border-inline-start-color: #d49a1f; }
+.item--warn { border-inline-start-color: var(--warn); }
 .item--error { border-inline-start-color: var(--danger); }
 .item time { display: block; color: var(--muted); font-size: 0.78rem; }
 .search { margin-block-end: 1rem; }
-.search input {
-  background: var(--surface); color: var(--text);
-  border: 1px solid var(--border); border-radius: 7px; padding: 0.3rem 0.5rem;
-  min-inline-size: 16rem;
-}
+.search input { min-inline-size: 16rem; }

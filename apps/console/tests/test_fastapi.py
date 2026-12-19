@@ -11,7 +11,7 @@ from fastapi.testclient import TestClient
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
-from rhosocial.agentplane_console.fastapi import FastApiConsole  # noqa: E402
+from rhosocial.agentplane_console.fastapi import STATIC_DIR, FastApiConsole  # noqa: E402
 from rhosocial.agentplane_console.registry import AppCard  # noqa: E402
 from rhosocial.agentplane_console.settings import ConsoleSettings  # noqa: E402
 
@@ -165,3 +165,46 @@ def test_auto_mode_follows_the_browser_header() -> None:
 
     assert "Tableau de bord" in page.text
     assert 'lang="fr"' in page.text
+
+
+def test_the_shared_stylesheets_load_before_the_console_sheet() -> None:
+    client, _directory = _client()
+
+    page = client.get("/", headers={"x-admin": "yes"})
+
+    tokens = page.text.index("/static/webui/tokens.css")
+    base = page.text.index("/static/webui/base.css")
+    console = page.text.index("/static/console.css")
+    assert tokens < base < console
+
+
+def test_the_shared_stylesheets_are_served() -> None:
+    client, _directory = _client()
+
+    tokens = client.get("/static/webui/tokens.css")
+    base = client.get("/static/webui/base.css")
+    console = client.get("/static/console.css")
+
+    assert tokens.status_code == 200
+    assert "--accent" in tokens.text
+    assert base.status_code == 200
+    assert ".sr-only" in base.text
+    assert console.status_code == 200
+
+
+def test_a_rendered_page_keeps_the_console_components() -> None:
+    client, _directory = _client()
+
+    page = client.get("/", headers={"x-admin": "yes"})
+
+    for component in ('class="topbar"', 'class="stats"', 'class="stat"', 'class="card"'):
+        assert component in page.text
+
+
+def test_the_console_sheet_no_longer_copies_the_shared_tokens() -> None:
+    text = (STATIC_DIR / "console.css").read_text(encoding="utf-8")
+
+    assert ":root" not in text
+    assert "prefers-color-scheme" not in text
+    assert "body {" not in text
+    assert "var(--accent)" in text
