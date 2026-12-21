@@ -8,8 +8,12 @@ deployment installs it from this directory.
   permissions, groups, audit.
 - The application catalogue is pulled from each application's
   `/.well-known/agent-app.json` and validated by `AppManifest`.
-- Signing in is the user app's job; the console reads its session cookie and
-  verifies the token locally against the issuer's JWKS (no request-path call).
+- Signing in is the user app's job; the console reads its cookie and supports
+  both identity systems: `local` validates the bundled user app's opaque session
+  against the shared identity database, and `agentplane` verifies a Keycloak
+  access token locally against the issuer's JWKS. The identity system is a
+  deployment setting (`CONSOLE_IDENTITY_SYSTEM`), never chosen per request.
+  Neither path calls the issuer on the request path.
 - Organisation data is the shared identity database (`rhosocial-user` schema).
 - A machine surface (`/api/v1`) returns the same data as typed models, guarded
   by the same scopes the pages use.
@@ -69,10 +73,12 @@ Configuration (`CONSOLE_*`):
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `CONSOLE_ISSUER` | empty | Keycloak issuer; empty disables browser login |
-| `CONSOLE_AUDIENCE` | `console` | the audience this console's tokens carry |
-| `CONSOLE_LOGIN_URL` | empty | where an anonymous visitor signs in (user app `/auth/continue`) |
-| `CONSOLE_COOKIE` | `RHOSOCIAL_ACCESS` | the cookie the user app writes |
+| `CONSOLE_IDENTITY_SYSTEM` | `local` | `local` reads the bundled user app's opaque session cookie; `agentplane` verifies a Keycloak access token |
+| `CONSOLE_LOCAL_COOKIE` | `RHOSOCIAL_SESSION` | the cookie the local user app writes |
+| `CONSOLE_ISSUER` | empty | Keycloak issuer (agentplane mode); empty disables browser login |
+| `CONSOLE_AUDIENCE` | `console` | the audience this console's tokens carry (agentplane mode) |
+| `CONSOLE_LOGIN_URL` | empty | where an anonymous visitor signs in (the user app's login page) |
+| `CONSOLE_COOKIE` | `RHOSOCIAL_ACCESS` | the cookie the agentplane user app writes |
 | `CONSOLE_ADMIN_SCOPE` | `console.admin:admin` | a scope that marks an administrator |
 | `CONSOLE_ADMIN_ROLE` | `console-admin` | a realm role that does the same |
 | `CONSOLE_APPS` | empty | comma-separated base URLs of applications |

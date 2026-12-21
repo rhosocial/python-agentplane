@@ -16,7 +16,7 @@ from typing import Any
 from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
-from rhosocial.webui import WebUiAssets
+from rhosocial.webui import WebUIAssets
 from starlette.datastructures import MutableHeaders
 
 from rhosocial.agentplane.shell.web.base import Page
@@ -83,10 +83,12 @@ class FastApiConsole:
         registry: AppRegistry | None = None,
         identity: Any = None,
         identity_resolver: Any = None,
+        identity_backend: Any = None,
         csrf: Any = None,
     ) -> None:
         self.settings = settings
         self.directory = directory
+        self._identity_backend = identity_backend
         self.identity = identity if identity is not None else self._admin_client()
         self.pages = ConsolePages(
             settings,
@@ -128,7 +130,19 @@ class FastApiConsole:
         return str(request.cookies.get(self.settings.cookie_name) or "")
 
     def _session_resolver(self) -> Any:
-        """The production resolver: verify the user app's cookie locally."""
+        """The production resolver for the deployment's identity system."""
+        if self.settings.identity_system == "local":
+            from .session import LocalSessionIdentity
+
+            if self._identity_backend is None:
+
+                async def anonymous(request: Any) -> None:
+                    return None
+
+                return anonymous
+            return LocalSessionIdentity(
+                self._identity_backend, cookie_name=self.settings.local_cookie
+            )
         if not self.settings.issuer or not self.settings.audience:
 
             async def anonymous(request: Any) -> None:
@@ -172,7 +186,7 @@ class FastApiConsole:
         # in order and "/static" would otherwise swallow "/static/webui/...".
         app.mount(
             WEBUI_PREFIX,
-            StaticFiles(directory=str(WebUiAssets.static_directory())),
+            StaticFiles(directory=str(WebUIAssets.static_directory())),
             name="webui",
         )
         app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")

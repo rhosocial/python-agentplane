@@ -11,13 +11,20 @@ from __future__ import annotations
 
 import dataclasses
 import os
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 
 @dataclass(frozen=True)
 class ConsoleSettings:
     """The console's configuration, as read from ``CONSOLE_*``."""
 
+    #: Which identity system signs people in: ``local`` reads the bundled user
+    #: app's opaque session cookie from the shared identity database,
+    #: ``agentplane`` verifies a Keycloak access token against a cached JWKS.
+    identity_system: str = "local"
+    #: The local user app's session cookie (used when ``identity_system`` is
+    #: ``local``).
+    local_cookie: str = "RHOSOCIAL_SESSION"
     #: Keycloak issuer; empty means "no browser login is configured".
     issuer: str = ""
     #: The audience this console's tokens carry.
@@ -53,17 +60,17 @@ class ConsoleSettings:
     #: Keycloak administration (accounts, realm roles). Empty means the
     #: console shows the pages but cannot change an account.
     kc_admin_client_id: str = ""
-    kc_admin_client_secret: str = ""
+    kc_admin_client_secret: str = field(default="", repr=False)
     kc_realm: str = ""
     kc_base_url: str = ""
 
     #: A static service token for the directory snapshot, for deployments whose
     #: business app cannot run the OIDC flow. Empty means JWT-only.
-    directory_token: str = ""
+    directory_token: str = field(default="", repr=False)
 
     #: The master key that encrypts secrets stored in the settings table
     #: (comma-separated Fernet keys; the first encrypts, all decrypt).
-    master_key: str = ""
+    master_key: str = field(default="", repr=False)
 
     #: Where an audit row goes when the database refuses it (append-only JSONL).
     audit_fallback: str = ""
@@ -72,7 +79,7 @@ class ConsoleSettings:
     db_host: str = "localhost"
     db_port: int = 5432
     db_user: str = "root"
-    db_password: str = ""
+    db_password: str = field(default="", repr=False)
     db_name: str = "user_dev"
     db_sslmode: str = "prefer"
     db_schema: str = "public"
@@ -81,6 +88,8 @@ class ConsoleSettings:
     def from_env(cls) -> ConsoleSettings:
         """Read ``CONSOLE_*``; the database falls back to ``USER_DB_*``."""
         return cls(
+            identity_system=os.getenv("CONSOLE_IDENTITY_SYSTEM", "local"),
+            local_cookie=os.getenv("CONSOLE_LOCAL_COOKIE", "RHOSOCIAL_SESSION"),
             issuer=os.getenv("CONSOLE_ISSUER", ""),
             audience=os.getenv("CONSOLE_AUDIENCE", "console"),
             login_url=os.getenv("CONSOLE_LOGIN_URL", ""),

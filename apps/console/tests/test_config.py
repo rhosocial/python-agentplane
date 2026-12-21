@@ -249,3 +249,22 @@ def test_without_a_file_the_bootstrap_is_unchanged(monkeypatch: Any) -> None:
     monkeypatch.delenv("CONSOLE_CONFIG_FILE", raising=False)
 
     assert ConsoleSettings.from_sources() == ConsoleSettings.from_env()
+
+
+def test_settings_repr_hides_secrets() -> None:
+    settings = ConsoleSettings(
+        kc_admin_client_secret="kc-client-secret",
+        directory_token="directory-token",
+        master_key="master-key",
+        db_password="database-password",
+    )
+
+    text = repr(settings)
+
+    for secret in (
+        "kc-client-secret",
+        "directory-token",
+        "master-key",
+        "database-password",
+    ):
+        assert secret not in text

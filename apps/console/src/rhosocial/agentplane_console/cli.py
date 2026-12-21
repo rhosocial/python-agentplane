@@ -145,7 +145,11 @@ class ConsoleCommand:
             except Exception as exc:  # noqa: BLE001 - the bootstrap still serves
                 sys.stderr.write(f"system settings not applied: {exc}\n")
 
-            application = FastApiConsole(settings, directory=UserDirectory(backend)).build()
+            application = FastApiConsole(
+                settings,
+                directory=UserDirectory(backend),
+                identity_backend=backend,
+            ).build()
             server = uvicorn.Server(
                 uvicorn.Config(
                     application,
