@@ -9,10 +9,11 @@ each other.
 :class:`Principal` deliberately carries both halves of an identity that the
 four shells need: *who* the caller is (``subject``, which is the authorization
 server's ``sub``) and *how* the credential was obtained (``client_id``,
-``issuer``, ``resource``, ``expires_at``, ``token_id``). Keeping them in one
-frozen object is what lets a JWT resource server, a static operator key and a
-CLI session produce the same value — and therefore the same authorization
-decision — without a translation layer that could disagree with itself.
+``kind``, ``issuer``, ``resource``, ``expires_at``, ``token_id``). Keeping them
+in one frozen object is what lets a JWT resource server, a static operator key
+and a CLI session produce the same value — and therefore the same
+authorization decision — without a translation layer that could disagree with
+itself.
 """
 
 from __future__ import annotations
@@ -21,16 +22,24 @@ import re
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from types import MappingProxyType
-from typing import Any
+from typing import Any, Literal, get_args
 
 from ..errors import ValidationError
 
 __all__ = [
     "Principal",
+    "PrincipalKind",
     "RateLimit",
     "SELF_ISSUED",
     "validate_scope",
 ]
+
+#: Who presented the credential: a person (``"user"``) or a machine acting on
+#: its own (``"service"``). A closed vocabulary, because a third value would
+#: silently acquire whichever behaviour the ``else`` branch happened to have.
+PrincipalKind = Literal["user", "service"]
+
+_PRINCIPAL_KINDS = frozenset(get_args(PrincipalKind))
 
 _SCOPE_RE = re.compile(r"^[a-z][a-z0-9_]*\.[a-z][a-z0-9_]*:[a-z][a-z0-9_]*$")
 _UNITS = {"second": 1.0, "minute": 60.0, "hour": 3600.0}
@@ -94,6 +103,13 @@ class Principal:
     :param client_id: which client presented the credential.  For a credential
         the service issued itself there is no client to name, so
         :data:`SELF_ISSUED`.
+    :param kind: who presented the credential, ``"user"`` or ``"service"``.
+        Defaults to ``"user"`` so every existing constructor keeps its meaning.
+        **This is a fact about the credential's presenter, not a permission**:
+        it is decided while verifying the credential and must never be taken
+        from a request body or a tool argument. A caller that is not a person
+        acts as a service principal, and user attribution for such a call
+        happens only in the caller's audit.
     :param issuer: the authorization server that signed the credential. Unique
         per issuer per RFC 7662 §2.2, which is why it is part of the identity
         rather than a log field.
@@ -108,6 +124,10 @@ class Principal:
     — the service's own ("the central directory's user") and the framework's
     ("the subject of this credential") — and callers moving between them
     should not have to guess which one a constructor takes.
+
+    :attr:`effective_subject` is the value ownership predicates and audit rows
+    should use: for a service principal it is the client id, because the
+    token's ``sub`` names the service-account user that the client owns.
     """
 
     subject: str
@@ -115,6 +135,7 @@ class Principal:
     claims: Mapping[str, Any]
     rate: RateLimit | None
     client_id: str
+    kind: PrincipalKind
     issuer: str
     resource: str
     expires_at: int | None
@@ -129,6 +150,7 @@ class Principal:
         claims: Mapping[str, Any] | None = None,
         rate: RateLimit | None = None,
         client_id: str = SELF_ISSUED,
+        kind: PrincipalKind = "user",
         issuer: str = "",
         resource: str = "",
         expires_at: int | None = None,
@@ -137,6 +159,10 @@ class Principal:
         resolved = subject if subject is not None else central_user_id
         if resolved is None:
             raise TypeError("Principal needs a subject (or central_user_id=...)")
+        if kind not in _PRINCIPAL_KINDS:
+            raise ValidationError(
+                f"principal kind must be one of {sorted(_PRINCIPAL_KINDS)}: {kind!r}"
+            )
         object.__setattr__(self, "subject", str(resolved))
         object.__setattr__(self, "scopes", frozenset(scopes))
         object.__setattr__(
@@ -146,6 +172,7 @@ class Principal:
         )
         object.__setattr__(self, "rate", rate)
         object.__setattr__(self, "client_id", client_id)
+        object.__setattr__(self, "kind", kind)
         object.__setattr__(self, "issuer", issuer)
         object.__setattr__(self, "resource", resource)
         object.__setattr__(self, "expires_at", expires_at)
@@ -154,6 +181,22 @@ class Principal:
     @property
     def central_user_id(self) -> str:
         """The ``sub`` under the vocabulary a resource server uses."""
+        return self.subject
+
+    @property
+    def effective_subject(self) -> str:
+        """The identity ownership and audit should key on.
+
+        A user is identified by ``subject``. A service is identified by
+        ``client_id``: its token's ``sub`` names the service-account user
+        Keycloak created for the client, which is an implementation detail of
+        that client, while the client id is the party that actually acts.
+
+        ``subject`` is left untouched for protocol-level correlation; this
+        property is the projection, not a rewrite of the credential.
+        """
+        if self.kind == "service":
+            return self.client_id
         return self.subject
 
     def has_scope(self, scope: str) -> bool:
