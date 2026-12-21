@@ -63,7 +63,7 @@ from .errors import (
 )
 from .features.base import AccessConfig, AuditConfig, AuditSink, LoggingConfig, TracingConfig
 from .inputs import FieldSpec, InputModel, mapping_input, parse_input, schema_type
-from .security.base import SELF_ISSUED, Principal, RateLimit, validate_scope
+from .security.base import SELF_ISSUED, Principal, PrincipalKind, RateLimit, validate_scope
 from .security.config import (
     HEALTH_PATH,
     MCP_PATH,
@@ -304,6 +304,7 @@ __all__ = [
     "UsageEntry",
     "Page",
     "Principal",
+    "PrincipalKind",
     "SELF_ISSUED",
     "RateLimit",
     "validate_scope",
