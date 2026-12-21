@@ -100,6 +100,25 @@ class NotFound(AgentplaneError):
     code = "not_found"
 
 
+class UnsupportedSurface(AgentplaneError):
+    """The action exists, but this surface does not carry it (REST 501).
+
+    Distinct from :class:`NotFound` on purpose: the action is part of the
+    service and is documented in the surface manifest, so a caller that
+    reaches the wrong shell is told "not here", not "no such thing".  Every
+    shell answers with this same code instead of skipping the action and
+    letting the framework produce a 404 / unknown tool / unknown command.
+    """
+
+    code = "unsupported_surface"
+
+    def __init__(self, action: str, surface: str) -> None:
+        super().__init__(
+            f"action {action!r} is not available on the {surface} surface",
+            details={"action": action, "surface": surface},
+        )
+
+
 class DuplicateObject(AgentplaneError):
     """Creating an object that already exists (REST 409)."""
 

@@ -94,6 +94,42 @@ handed out exactly once. The only navigation the page performs is the step-up
 URL the server asks for with `redirect`; `ReauthenticationRequired` remains a
 303 for the HTML path and a 403 + `redirect` for the JSON path.
 
+### Surfaces answer explicitly: bound or unsupported
+
+Every action reachable on at least one surface is registered on every shell.
+A surface that does not carry the action (no binding) gets an explicit stub
+instead of being skipped, so a call is never a bare 404 / "unknown tool" /
+"unknown command". All stubs answer the semantic error `unsupported_surface`,
+whose details name the action and the surface:
+
+| Surface | Stub address | Wire answer |
+|---|---|---|
+| REST | `GET`/`POST /_agentplane/unsupported/rest/<token>` | HTTP 501 + error envelope |
+| MCP | tool `unsupported__<token>` | tool error carrying `unsupported_surface` |
+| CLI | `unsupported <token>` | exit code 8 |
+| Web | `GET /_agentplane/unsupported/web/<token>` | HTTP 501 page |
+
+`<token>` is the action id with every character outside `[A-Za-z0-9_-]`
+replaced by `_`; those addresses are reserved by the framework.
+`Application.surface_manifest()` returns the typed manifest: for each exposed
+action and each surface it states whether the entry is bound (and at which
+address) or an unsupported stub. `ActionSpec.surfaces` remains the declaration
+that guards real bindings; the manifest is derived from the specs, not a second
+source of truth. An action with no binding at all is not exposed and has no
+manifest rows.
+
+### One ActionSpec, one contract, per-surface projections
+
+REST OpenAPI operations are generated from the same `ActionSpec` as MCP tools:
+the FastAPI route takes a `Request` and returns a `Response`, so its
+`openapi_extra` carries `requestBody` = `spec.input.protocol_schema()`, the
+success response documenting `spec.output` (when it implements
+`protocol_schema()`), and `x-agentplane-action` for matching the generated
+document back to the declaration. The MCP tool's `inputSchema` is the same
+projection minus the fields a `McpBinding` marks `sensitive_fields` -- MCP must
+not carry credentials or secret-grade data, REST may. E1 only fixes the value V;
+the wire formats stay each protocol's own.
+
 ### Applications in this repository
 
 The framework is what is published; the applications that use it ship beside

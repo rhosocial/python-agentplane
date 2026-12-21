@@ -17,6 +17,7 @@ from ..actions import ActionSpec
 from ..context import ActionContext
 from ..errors import ValidationError
 from ..surfaces.async_ import AsyncSurface
+from ..surfaces.contract import SurfaceManifest, manifest_for
 from ..views import V
 from .base import default_resources, find_mounted, inventory, validate_mounted
 
@@ -40,12 +41,16 @@ class AsyncApplication:
     surfaces: Mapping[str, AsyncSurface]
     version: str = __version__
     _by_id: dict[str, AsyncMountedAction] = field(init=False, repr=False, default_factory=dict)
+    _manifest: SurfaceManifest = field(init=False, repr=False, default_factory=SurfaceManifest)
 
     def __post_init__(self) -> None:
         surfaces = MappingProxyType(dict(self.surfaces))
         by_id = validate_mounted(self.actions, surfaces, "async")
         object.__setattr__(self, "surfaces", surfaces)
         object.__setattr__(self, "_by_id", dict(by_id))
+        object.__setattr__(
+            self, "_manifest", manifest_for(mounted.spec for mounted in self.actions)
+        )
 
     async def dispatch(
         self,
@@ -68,6 +73,10 @@ class AsyncApplication:
 
     def inventory(self, protocol: str | None = None) -> list[dict[str, Any]]:
         return inventory(self.actions, protocol)
+
+    def surface_manifest(self) -> SurfaceManifest:
+        """Which action is bound to which surface, and which answers unsupported."""
+        return self._manifest
 
     # --- shell seams (A0.2/A0.3/A1 implement the bodies) ------------------
 

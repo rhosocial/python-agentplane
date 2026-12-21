@@ -18,11 +18,12 @@ from fastapi.responses import RedirectResponse
 
 from ...application.async_ import AsyncApplication
 from ...context import ActionContext
-from ...errors import AgentplaneError, ReauthenticationRequired
+from ...errors import AgentplaneError, ReauthenticationRequired, UnsupportedSurface
 from ...security.csrf.base import CsrfConfig, check, cookie_header
+from ...surfaces.contract import surface_token
 from ...views import render_view
 from ..rest.errors import status_for
-from .base import Page, json_page, payload_page
+from .base import Page, error_page, json_page, payload_page
 from .delegated_json import step_up_payload, wants_json
 from .pages.async_ import AsyncDelegatedPages
 
@@ -53,9 +54,31 @@ def mount(
         mount_delegated_pages(app, delegated)
 
     config = csrf or CsrfConfig()
+    manifest = application.surface_manifest()
     for mounted in application.actions:
         spec = mounted.spec
-        if "web" not in spec.surfaces or spec.web is None:
+        contract = manifest.action(spec.id)
+        if contract is None:
+            continue
+        binding = contract.binding("web")
+        if binding is None:
+            continue
+        if binding.stub:
+            for method in binding.methods:
+                app.add_api_route(
+                    binding.path,
+                    _make_unsupported_view(spec),
+                    methods=[method],
+                    name=(
+                        f"agentplane_unsupported_web_{surface_token(spec.id)}_" f"{method.lower()}"
+                    ),
+                    operation_id=(
+                        f"agentplane_unsupported_web_{surface_token(spec.id)}_" f"{method.lower()}"
+                    ),
+                    status_code=501,
+                )
+            continue
+        if spec.web is None:  # pragma: no cover - the manifest is built from the spec
             continue
         app.add_api_route(
             spec.web.path,
@@ -225,6 +248,16 @@ def _make_view(
         if issued is not None:
             response.headers.append("set-cookie", cookie_header(config, issued))
         return response
+
+    return view
+
+
+def _make_unsupported_view(spec: Any) -> Any:
+    """The web stub: an explicit page saying this surface does not carry it."""
+
+    async def view() -> Response:
+        exc = UnsupportedSurface(spec.id, "web")
+        return _to_response(error_page(exc, status=status_for(exc)))
 
     return view
 

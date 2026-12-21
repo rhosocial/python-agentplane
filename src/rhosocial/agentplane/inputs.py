@@ -20,6 +20,18 @@ InputT = TypeVar("InputT", bound="InputModel")
 FieldType = Literal["string", "integer", "number", "boolean", "object", "array"]
 _FIELD_TYPES = frozenset({"string", "integer", "number", "boolean", "object", "array"})
 
+#: Whether a field carries the caller's own identity or names an identity the
+#: action administers (a target). Only the caller is forbidden as action input;
+#: a target must say so explicitly through this role.
+IdentityRole = Literal["caller", "target"]
+
+#: JSON-Schema extension key that carries :data:`IdentityRole` into
+#: ``protocol_schema()``. A custom ``InputModel`` marks a target field by
+#: putting ``{"x-agentplane-identity-role": "target"}`` on the property;
+#: Pydantic models do it with ``Field(json_schema_extra=...)``.
+IDENTITY_ROLE_KEY = "x-agentplane-identity-role"
+IDENTITY_ROLE_TARGET = "target"
+
 
 class InputModel(Protocol):
     """Parse raw protocol data into a validated input, and expose its schema."""
@@ -40,6 +52,10 @@ class FieldSpec:
     required: bool = False
     default: Any = None
     description: str = ""
+    #: ``"caller"`` (default) or ``"target"``: a target names the identity the
+    #: action administers and is the only legitimate reason for an identity
+    #: field to appear in an action's input. See ``guard.assert_identity_not_action_input``.
+    identity: IdentityRole = "caller"
 
     def __post_init__(self) -> None:
         if not self.name.isidentifier():
@@ -48,6 +64,8 @@ class FieldSpec:
             raise ValueError(f"field {self.name!r} has unknown type {self.type!r}")
         if self.required and self.default is not None:
             raise ValueError(f"required field {self.name!r} cannot have a default")
+        if self.identity not in {"caller", "target"}:
+            raise ValueError(f"field {self.name!r} has unknown identity role {self.identity!r}")
 
 
 def _coerce(spec: FieldSpec, value: Any) -> Any:
@@ -132,6 +150,8 @@ class _MappingInput:
                 prop["description"] = spec.description
             if not spec.required and spec.default is not None:
                 prop["default"] = spec.default
+            if spec.identity == IDENTITY_ROLE_TARGET:
+                prop[IDENTITY_ROLE_KEY] = IDENTITY_ROLE_TARGET
             properties[spec.name] = prop
             if spec.required:
                 required.append(spec.name)

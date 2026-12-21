@@ -17,7 +17,8 @@ from flask import Flask, jsonify, request
 from flask.typing import ResponseReturnValue
 
 from ...application.sync import Application
-from ...errors import AgentplaneError, ValidationError
+from ...errors import AgentplaneError, UnsupportedSurface, ValidationError
+from ...surfaces.contract import surface_token
 from .context import build_context
 from .errors import error_payload, headers_for, status_for
 from .probes import HEALTH_PATHS, live_payload, readiness_payload, ready_payload
@@ -36,17 +37,47 @@ def mount(
     probes: bool = True,
     readiness: Callable[[], Mapping[str, Any]] | None = None,
 ) -> None:
-    """Register every ActionSpec with a rest binding as a Flask URL rule."""
+    """Register every ActionSpec with a rest binding as a Flask URL rule.
+
+    An action that is reachable on another surface but has no REST binding is
+    registered as an explicit unsupported stub instead of being skipped, so
+    the route answers ``unsupported_surface`` (501) rather than 404.
+    """
     if inspect.iscoroutinefunction(getattr(application, "dispatch", None)):
         raise TypeError("Flask shell requires a sync Application, got an async dispatch")
 
+    manifest = application.surface_manifest()
     seen: dict[tuple[str, str], str] = {}
     for mounted in application.actions:
         spec = mounted.spec
-        if "rest" not in spec.surfaces or spec.rest is None:
+        contract = manifest.action(spec.id)
+        if contract is None:
             continue
-        rule = _flask_rule(spec.rest.path)
-        method = spec.rest.method
+        binding = contract.binding("rest")
+        if binding is None:
+            continue
+        if binding.stub:
+            rule = _flask_rule(binding.path)
+            for method in binding.methods:
+                key = (rule, method)
+                if key in seen:
+                    raise ValidationError(
+                        f"duplicate REST route {method} {rule}",
+                        details={"actions": [seen[key], spec.id]},
+                    )
+                seen[key] = spec.id
+            app.add_url_rule(
+                rule,
+                endpoint=f"agentplane_unsupported_rest_{surface_token(spec.id)}",
+                view_func=_make_unsupported_view(spec),
+                methods=list(binding.methods),
+            )
+            continue
+        rest = spec.rest
+        if rest is None:  # pragma: no cover - the manifest is built from the spec
+            raise ValidationError(f"action {spec.id!r} has no rest binding")
+        rule = _flask_rule(rest.path)
+        method = rest.method
         key = (rule, method)
         if key in seen:
             raise ValidationError(
@@ -139,6 +170,16 @@ def _make_view(application: Application, spec: Any) -> Any:
         if spec.rest.status == 204:
             return "", 204
         return jsonify(to_payload(result)), spec.rest.status, {}
+
+    return view
+
+
+def _make_unsupported_view(spec: Any) -> Any:
+    """The REST stub: an explicit "this surface does not carry the action"."""
+
+    def view(**path_params: Any) -> ResponseReturnValue:
+        exc = UnsupportedSurface(spec.id, "rest")
+        return jsonify(error_payload(exc)), status_for(exc), headers_for(exc)
 
     return view
 

@@ -15,7 +15,7 @@ from typing import Any, TextIO
 
 from ...application.async_ import AsyncApplication
 from ...context import ActionContext
-from ...errors import AgentplaneError
+from ...errors import AgentplaneError, UnsupportedSurface
 from ...inputs import parse_input
 from .common import (
     build_parser,
@@ -49,7 +49,10 @@ class AsyncCliShell:
     def register(self, application: AsyncApplication) -> AsyncCliShell:
         self._application = application
         self._parser = build_parser(
-            self._prog, self._description, (mounted.spec for mounted in application.actions)
+            self._prog,
+            self._description,
+            (mounted.spec for mounted in application.actions),
+            manifest=application.surface_manifest(),
         )
         return self
 
@@ -62,11 +65,16 @@ class AsyncCliShell:
             return int(exc.code or 0)
 
         spec = args._agentplane_spec
+        as_json = bool(getattr(args, "json", False))
+        if getattr(args, "_agentplane_stub", False):
+            unsupported = UnsupportedSurface(spec.id, "cli")
+            emit_error(self._err, unsupported, as_json=as_json)
+            return exit_code(unsupported)
         raw = collect_input(spec, args)
         try:
             input_value = parse_input(spec.input, raw) if spec.input is not None else raw
         except AgentplaneError as exc:
-            emit_error(self._err, exc, as_json=bool(getattr(args, "json", False)))
+            emit_error(self._err, exc, as_json=as_json)
             return exit_code(exc)
 
         return int(self._run_async(self._dispatch(spec, args, input_value)) or 0)

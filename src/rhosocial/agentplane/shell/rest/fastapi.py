@@ -19,7 +19,15 @@ from fastapi.responses import JSONResponse
 from starlette.requests import ClientDisconnect
 
 from ...application.async_ import AsyncApplication
-from ...errors import AgentplaneError, PayloadTooLarge, RequestTimeout, ValidationError
+from ...errors import (
+    AgentplaneError,
+    PayloadTooLarge,
+    RequestTimeout,
+    UnsupportedSurface,
+    ValidationError,
+)
+from ...surfaces.contract import surface_token
+from ...surfaces.projection import rest_openapi_extra
 from .context import build_context
 from .errors import error_payload, headers_for, status_for
 from .probes import HEALTH_PATHS, live_payload, readiness_payload, ready_payload
@@ -37,31 +45,71 @@ def mount(
     probes: bool = True,
     readiness: Callable[[], Awaitable[Mapping[str, Any]]] | None = None,
 ) -> None:
-    """Register every ActionSpec with a rest binding as a FastAPI route."""
+    """Register every ActionSpec with a rest binding as a FastAPI route.
+
+    An action that is reachable on another surface but has no REST binding is
+    registered as an explicit unsupported stub instead of being skipped, so
+    the route answers ``unsupported_surface`` (501) rather than 404.
+    """
     if not inspect.iscoroutinefunction(getattr(application, "dispatch", None)):
         raise TypeError("FastAPI shell requires an AsyncApplication, got a sync dispatch")
 
+    manifest = application.surface_manifest()
     seen: dict[tuple[str, str], str] = {}
     for mounted in application.actions:
         spec = mounted.spec
-        if "rest" not in spec.surfaces or spec.rest is None:
+        contract = manifest.action(spec.id)
+        if contract is None:
             continue
-        key = (spec.rest.path, spec.rest.method)
-        if key in seen:
-            raise ValidationError(
-                f"duplicate REST route {spec.rest.method} {spec.rest.path}",
-                details={"actions": [seen[key], spec.id]},
-            )
-        seen[key] = spec.id
+        binding = contract.binding("rest")
+        if binding is None:
+            continue
+        if binding.stub:
+            for method in binding.methods:
+                _reserve(seen, binding.path, method, spec.id)
+                app.add_api_route(
+                    binding.path,
+                    _make_unsupported_endpoint(spec),
+                    methods=[method],
+                    name=(
+                        f"agentplane_unsupported_rest_{surface_token(spec.id)}_" f"{method.lower()}"
+                    ),
+                    operation_id=(
+                        f"agentplane_unsupported_rest_{surface_token(spec.id)}_" f"{method.lower()}"
+                    ),
+                    status_code=501,
+                    openapi_extra=rest_openapi_extra(spec, unsupported=True),
+                )
+            continue
+        rest = spec.rest
+        if rest is None:  # pragma: no cover - the manifest is built from the spec
+            raise ValidationError(f"action {spec.id!r} has no rest binding")
+        _reserve(seen, rest.path, rest.method, spec.id)
         app.add_api_route(
-            spec.rest.path,
+            rest.path,
             _make_endpoint(application, spec),
-            methods=[spec.rest.method],
+            methods=[rest.method],
             name=f"agentplane_{spec.id}",
-            status_code=spec.rest.status,
+            status_code=rest.status,
+            openapi_extra=rest_openapi_extra(spec),
         )
     if probes:
         mount_probes(app, application.title, container=application.container, readiness=readiness)
+
+
+def _reserve(
+    seen: dict[tuple[str, str], str],
+    path: str,
+    method: str,
+    action_id: str,
+) -> None:
+    key = (path, method)
+    if key in seen:
+        raise ValidationError(
+            f"duplicate REST route {method} {path}",
+            details={"actions": [seen[key], action_id]},
+        )
+    seen[key] = action_id
 
 
 def mount_probes(
@@ -155,6 +203,20 @@ def _make_endpoint(application: AsyncApplication, spec: Any) -> Any:
         if spec.rest.status == 204:
             return Response(status_code=204)
         return JSONResponse(status_code=spec.rest.status, content=to_payload(result))
+
+    return endpoint
+
+
+def _make_unsupported_endpoint(spec: Any) -> Any:
+    """The REST stub: an explicit "this surface does not carry the action"."""
+
+    async def endpoint() -> Response:
+        exc = UnsupportedSurface(spec.id, "rest")
+        return JSONResponse(
+            status_code=status_for(exc),
+            content=error_payload(exc),
+            headers=headers_for(exc),
+        )
 
     return endpoint
 

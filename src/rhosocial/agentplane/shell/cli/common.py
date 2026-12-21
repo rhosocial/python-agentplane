@@ -11,8 +11,9 @@ from collections.abc import Iterable
 from typing import Any, TextIO
 
 from ...actions import ActionSpec
-from ...errors import AgentplaneError
+from ...errors import AgentplaneError, ValidationError
 from ...inputs import schema_type
+from ...surfaces.contract import SurfaceManifest, manifest_for
 from ...views import render_view
 
 EXIT_CODES: dict[str, int] = {
@@ -26,6 +27,7 @@ EXIT_CODES: dict[str, int] = {
     "conflict": 5,
     "rate_limited": 6,
     "service_unavailable": 7,
+    "unsupported_surface": 8,
 }
 
 
@@ -37,17 +39,37 @@ def build_parser(
     prog: str,
     description: str,
     actions: Iterable[ActionSpec],
+    manifest: SurfaceManifest | None = None,
 ) -> argparse.ArgumentParser:
-    """Build the command tree from ``spec.cli``; actions without a binding are skipped."""
+    """Build the command tree from the surface manifest.
+
+    A bound action gets its ``spec.cli`` command; an action reachable on
+    another surface but not bound to CLI gets the reserved stub command
+    (``unsupported <token>``) so the call reports ``unsupported_surface``
+    instead of "invalid choice".
+    """
+    specs = tuple(actions)
+    manifest = manifest or manifest_for(specs)
     parser = argparse.ArgumentParser(prog=prog, description=description)
     parser.add_argument("--token", default=None, help="bearer credential")
     root = parser.add_subparsers(dest="_command", required=True)
     branches: dict[tuple[str, ...], Any] = {(): root}
+    seen: set[tuple[str, ...]] = set()
 
-    for spec in actions:
-        if "cli" not in spec.surfaces or spec.cli is None:
+    for spec in specs:
+        contract = manifest.action(spec.id)
+        if contract is None:
             continue
-        path = tuple(spec.cli.command)
+        binding = contract.binding("cli")
+        if binding is None:
+            continue
+        path = tuple(binding.name)
+        if path in seen:
+            raise ValidationError(
+                f"duplicate CLI command {' '.join(path)!r}",
+                details={"command": list(path), "action": spec.id},
+            )
+        seen.add(path)
         parent_path: tuple[str, ...] = ()
         for part in path[:-1]:
             next_path = parent_path + (part,)
@@ -58,9 +80,9 @@ def build_parser(
                 )
             parent_path = next_path
         leaf = branches[parent_path].add_parser(
-            path[-1], help=spec.cli.help or spec.summary or spec.id
+            path[-1], help=spec.cli.help if spec.cli is not None else spec.summary or spec.id
         )
-        leaf.set_defaults(_agentplane_spec=spec)
+        leaf.set_defaults(_agentplane_spec=spec, _agentplane_stub=binding.stub)
         _add_input_args(leaf, spec)
         leaf.add_argument("--json", action="store_true", default=False, help="emit JSON on stdout")
     return parser

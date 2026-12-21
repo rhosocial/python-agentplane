@@ -59,6 +59,7 @@ from .errors import (
     StateConflict,
     StorageUnavailable,
     Unauthenticated,
+    UnsupportedSurface,
     ValidationError,
 )
 from .features.base import AccessConfig, AuditConfig, AuditSink, LoggingConfig, TracingConfig
@@ -105,6 +106,7 @@ from .security.identity import (
 )
 from .security.scopes import NO_SCOPE, ScopePolicy, ScopeSet
 from .shell.web.base import Page
+from .surfaces.contract import ActionSurfaces, SurfaceBinding, SurfaceManifest
 from .views import Bounded, Result, V, View, bounded, render_view, utcnow
 
 __version__ = "1.0.0.dev1"
@@ -279,6 +281,7 @@ __all__ = [
     "StateConflict",
     "StorageUnavailable",
     "Unauthenticated",
+    "UnsupportedSurface",
     "ValidationError",
     "InputModel",
     "FieldSpec",
@@ -304,6 +307,9 @@ __all__ = [
     "UsageEntry",
     "Page",
     "Principal",
+    "SurfaceBinding",
+    "SurfaceManifest",
+    "ActionSurfaces",
     "SELF_ISSUED",
     "RateLimit",
     "validate_scope",

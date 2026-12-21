@@ -15,6 +15,7 @@ from typing import Any
 from .. import __version__
 from ..actions import ActionSpec
 from ..context import ActionContext
+from ..surfaces.contract import SurfaceManifest, manifest_for
 from ..surfaces.sync import Surface
 from ..views import V
 from .base import default_resources, find_mounted, inventory, validate_mounted
@@ -39,12 +40,16 @@ class Application:
     surfaces: Mapping[str, Surface]
     version: str = __version__
     _by_id: dict[str, MountedAction] = field(init=False, repr=False, default_factory=dict)
+    _manifest: SurfaceManifest = field(init=False, repr=False, default_factory=SurfaceManifest)
 
     def __post_init__(self) -> None:
         surfaces = MappingProxyType(dict(self.surfaces))
         by_id = validate_mounted(self.actions, surfaces, "sync")
         object.__setattr__(self, "surfaces", surfaces)
         object.__setattr__(self, "_by_id", dict(by_id))
+        object.__setattr__(
+            self, "_manifest", manifest_for(mounted.spec for mounted in self.actions)
+        )
 
     def dispatch(
         self,
@@ -69,6 +74,10 @@ class Application:
 
     def inventory(self, protocol: str | None = None) -> list[dict[str, Any]]:
         return inventory(self.actions, protocol)
+
+    def surface_manifest(self) -> SurfaceManifest:
+        """Which action is bound to which surface, and which answers unsupported."""
+        return self._manifest
 
     # --- shell seams (A0.2/A0.3 implement the bodies) ---------------------
 

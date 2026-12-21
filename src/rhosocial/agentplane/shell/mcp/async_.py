@@ -29,11 +29,13 @@ from ...errors import (
     AgentplaneError,
     ElicitationInvalidResponse,
     ElicitationUnavailable,
+    UnsupportedSurface,
     ValidationError,
 )
 from ...inputs import parse_input, schema_type
 from ...security.base import Principal
 from ...security.delegated.base import ELICITATION_ACTIONS
+from ...surfaces.projection import mcp_tool_schema, output_schema
 from ...views import render_view
 
 _TOOL_NAME = "agentplane"
@@ -158,24 +160,37 @@ def _session_unavailable(exc: BaseException) -> bool:
 
 
 def mount(application: AsyncApplication, server: MCPServer) -> None:
-    """Register every MCP-bound ActionSpec as a tool and/or a resource."""
+    """Register every MCP-bound ActionSpec as a tool and/or a resource.
+
+    An action that is reachable on another surface but has no MCP tool binding
+    is registered as an explicit unsupported tool instead of being skipped, so
+    a tool call answers ``unsupported_surface`` rather than "unknown tool".
+    """
     if not hasattr(server, "_tool_manager"):
         raise TypeError("MCP shell requires an mcp.server.mcpserver.MCPServer")
 
+    manifest = application.surface_manifest()
     seen_tools: set[str] = set()
     seen_resources: set[str] = set()
     for mounted in application.actions:
         spec = mounted.spec
-        if "mcp" not in spec.surfaces:
+        contract = manifest.action(spec.id)
+        if contract is None:
             continue
-        if spec.mcp is not None:
-            if spec.mcp.tool in seen_tools:
+        tool_binding = contract.binding("mcp")
+        if tool_binding is not None:
+            tool_name = tool_binding.name[0]
+            if tool_name in seen_tools:
                 raise ValidationError(
-                    f"duplicate MCP tool {spec.mcp.tool!r}",
-                    details={"tool": spec.mcp.tool},
+                    f"duplicate MCP tool {tool_name!r}",
+                    details={"tool": tool_name},
                 )
-            seen_tools.add(spec.mcp.tool)
-            tool = _build_tool(application, spec)
+            seen_tools.add(tool_name)
+            tool = (
+                _build_unsupported_tool(spec, tool_name)
+                if tool_binding.stub
+                else _build_tool(application, spec)
+            )
             server._tool_manager._tools[tool.name] = tool
         if spec.mcp_resource is not None:
             uri = spec.mcp_resource.uri
@@ -253,7 +268,7 @@ def _build_tool(application: AsyncApplication, spec: ActionSpec) -> Tool:
     mcp = spec.mcp
     if mcp is None:
         raise ValidationError(f"action {spec.id!r} has no MCP binding")
-    schema = _tool_schema(spec, mcp)
+    schema = mcp_tool_schema(spec, mcp)
     args_model = _args_model(schema)
     annotations = _annotations(spec, mcp)
     return Tool(
@@ -266,31 +281,48 @@ def _build_tool(application: AsyncApplication, spec: ActionSpec) -> Tool:
         is_async=True,
         context_kwarg=MCP_CONTEXT_KWARG,
         annotations=annotations,
-        meta={"agentplane_action": spec.id},
+        meta=_tool_meta(spec),
     )
 
 
-def _tool_schema(spec: ActionSpec, mcp: McpBinding) -> dict[str, Any]:
-    if spec.input is None:
-        return {"type": "object", "properties": {}}
-    schema = dict(spec.input.protocol_schema())
-    sensitive = set(mcp.sensitive_fields)
-    properties = dict(schema.get("properties", {}))
-    required = [name for name in schema.get("required", []) if name not in sensitive]
-    for name in sensitive:
-        if name in schema.get("required", []):
-            raise ValidationError(
-                f"MCP tool {mcp.tool!r} requires sensitive field {name!r}; "
-                "use REST/Web for that channel",
-                details={"tool": mcp.tool, "field": name},
-            )
-        properties.pop(name, None)
-    schema["properties"] = properties
-    if required:
-        schema["required"] = required
-    else:
-        schema.pop("required", None)
-    return schema
+def _build_unsupported_tool(spec: ActionSpec, tool_name: str) -> Tool:
+    """The MCP stub: an explicit "this surface does not carry the action".
+
+    Its schema is deliberately open and empty: a stub never accepts data, and
+    the MCP channel must not publish field names that a real MCP binding would
+    have had to hide as sensitive.
+    """
+    schema: dict[str, Any] = {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": True,
+    }
+
+    async def tool_fn(**kwargs: Any) -> Any:
+        exc = UnsupportedSurface(spec.id, "mcp")
+        raise ToolError(f"{exc.code}: {exc}")
+
+    tool_fn.__name__ = _TOOL_NAME
+    return Tool(
+        fn=tool_fn,
+        name=tool_name,
+        title=None,
+        description=f"{spec.summary or spec.id} (not available as an MCP tool)",
+        parameters=schema,
+        fn_metadata=FuncMetadata(arg_model=_args_model(schema)),
+        is_async=True,
+        context_kwarg=None,
+        annotations=_annotations(spec, None),
+        meta=_tool_meta(spec),
+    )
+
+
+def _tool_meta(spec: ActionSpec) -> dict[str, Any]:
+    meta: dict[str, Any] = {"agentplane_action": spec.id}
+    output = output_schema(spec)
+    if output:
+        meta["agentplane_output"] = output
+    return meta
 
 
 class _OpenArgs(ArgModelBase):
@@ -333,20 +365,20 @@ def _args_model(schema: dict[str, Any]) -> type[ArgModelBase]:
     return create_model("AgentplaneToolArgs", __base__=base, **fields)
 
 
-def _annotations(spec: ActionSpec, mcp: McpBinding) -> ToolAnnotations | None:
-    read_only = mcp.read_only_hint
+def _annotations(spec: ActionSpec, mcp: McpBinding | None) -> ToolAnnotations | None:
+    read_only = mcp.read_only_hint if mcp is not None else None
     if read_only is None:
         read_only = spec.effect == "read"
-    open_world = mcp.open_world_hint
+    open_world = mcp.open_world_hint if mcp is not None else None
     if open_world is None:
         open_world = spec.effect == "external"
-    idempotent = mcp.idempotent_hint
+    idempotent = mcp.idempotent_hint if mcp is not None else None
     if idempotent is None:
         idempotent = spec.is_idempotent
     return ToolAnnotations(
-        title=mcp.title,
+        title=mcp.title if mcp is not None else None,
         read_only_hint=read_only,
-        destructive_hint=mcp.destructive_hint,
+        destructive_hint=mcp.destructive_hint if mcp is not None else None,
         idempotent_hint=idempotent,
         open_world_hint=open_world,
     )

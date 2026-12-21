@@ -18,6 +18,7 @@ from ...errors import (
     ServiceUnavailable,
     StateConflict,
     Unauthenticated,
+    UnsupportedSurface,
     ValidationError,
 )
 
@@ -33,6 +34,7 @@ ERROR_STATUS: tuple[tuple[type[BaseException], int], ...] = (
     (PayloadTooLarge, 413),
     (RequestTimeout, 408),
     (ServiceUnavailable, 503),
+    (UnsupportedSurface, 501),
     (AgentplaneError, 500),
 )
 
