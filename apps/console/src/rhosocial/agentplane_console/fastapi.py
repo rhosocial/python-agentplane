@@ -16,7 +16,7 @@ from typing import Any
 from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
-from rhosocial.webui import WebUiAssets
+from rhosocial.webui import WebUIAssets
 from starlette.datastructures import MutableHeaders
 
 from rhosocial.agentplane.shell.web.base import Page
@@ -172,7 +172,7 @@ class FastApiConsole:
         # in order and "/static" would otherwise swallow "/static/webui/...".
         app.mount(
             WEBUI_PREFIX,
-            StaticFiles(directory=str(WebUiAssets.static_directory())),
+            StaticFiles(directory=str(WebUIAssets.static_directory())),
             name="webui",
         )
         app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
