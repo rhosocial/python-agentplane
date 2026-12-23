@@ -51,6 +51,17 @@ from rhosocial.agentplane.assist import (
     ToolState,
     ToolStateChanged,
     TurnUsage,
+    UIChoicePart,
+    UIConfirmPart,
+    UIDiffPart,
+    UIErrorPart,
+    UIField,
+    UIFormPart,
+    UIMarkdownPart,
+    UIMediaPart,
+    UIOption,
+    UITablePart,
+    UITextPart,
     UsageReport,
 )
 
@@ -109,6 +120,46 @@ def sample_parts() -> dict[PartKind, MessagePart]:
         ),
         PartKind.SUMMARY: SummaryPart(id="summary-1", text="Earlier turns", covers=("text-0",)),
         PartKind.STEP: StepPart(id="step-1", index=0, finished=True),
+        PartKind.UI_TEXT: UITextPart(id="ui-text-1", text="Saved", tone="notice"),
+        PartKind.UI_MARKDOWN: UIMarkdownPart(id="ui-markdown-1", markdown="**bold**"),
+        PartKind.UI_FORM: UIFormPart(
+            id="ui-form-1",
+            title="Edit the title",
+            fields=(
+                UIField(name="title", label="Title"),
+                UIField(name="body", label="Body", field_type="textarea"),
+            ),
+            action="article.update",
+        ),
+        PartKind.UI_CONFIRM: UIConfirmPart(
+            id="ui-confirm-1",
+            prompt="Apply the suggestion?",
+            action="suggestion.decide",
+            values={"suggestion_id": "s-1", "accept": True},
+        ),
+        PartKind.UI_CHOICE: UIChoicePart(
+            id="ui-choice-1",
+            prompt="Pick a tone",
+            options=(
+                UIOption(value="formal", label="Formal"),
+                UIOption(value="casual", label="Casual"),
+            ),
+            action="tone.pick",
+        ),
+        PartKind.UI_DIFF: UIDiffPart(
+            id="ui-diff-1", before="The old title", after="The new title", label="Title"
+        ),
+        PartKind.UI_TABLE: UITablePart(
+            id="ui-table-1",
+            columns=("name", "runs"),
+            rows=(("build", "3"), ("test", "5")),
+        ),
+        PartKind.UI_MEDIA: UIMediaPart(
+            id="ui-media-1", media_id="media-2", alt="Runs chart", caption="Runs per day"
+        ),
+        PartKind.UI_ERROR: UIErrorPart(
+            id="ui-error-1", code="timeout", message="The model timed out", retryable=True
+        ),
     }
 
 

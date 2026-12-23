@@ -51,6 +51,18 @@ from .conversation import (
     TextPart,
     ToolCallPart,
     ToolResultPart,
+    UIChoicePart,
+    UIConfirmPart,
+    UIDiffPart,
+    UIErrorPart,
+    UIField,
+    UIFormPart,
+    UIMarkdownPart,
+    UIMediaPart,
+    UIOption,
+    UIPart,
+    UITablePart,
+    UITextPart,
 )
 from .events import (
     AssistantEvent,
@@ -160,6 +172,7 @@ from .turns import (
     TurnState,
     TurnStore,
 )
+from .ui import UICatalog
 
 __all__ = [
     "SCHEMA_VERSION",
@@ -284,6 +297,19 @@ __all__ = [
     "TurnState",
     "TurnStore",
     "TurnUsage",
+    "UIChoicePart",
+    "UIConfirmPart",
+    "UICatalog",
+    "UIDiffPart",
+    "UIErrorPart",
+    "UIField",
+    "UIFormPart",
+    "UIMarkdownPart",
+    "UIMediaPart",
+    "UIOption",
+    "UIPart",
+    "UITablePart",
+    "UITextPart",
     "UnknownToolError",
     "UsageReport",
 ]

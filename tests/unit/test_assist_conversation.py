@@ -59,6 +59,15 @@ def test_part_kind_values_are_pinned() -> None:
         "change",
         "summary",
         "step",
+        "ui_text",
+        "ui_markdown",
+        "ui_form",
+        "ui_confirm",
+        "ui_choice",
+        "ui_diff",
+        "ui_table",
+        "ui_media",
+        "ui_error",
     ]
 
 
