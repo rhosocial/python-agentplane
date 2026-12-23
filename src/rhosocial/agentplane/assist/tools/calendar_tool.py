@@ -182,11 +182,13 @@ class CalendarResult:
 
 
 @dataclass(frozen=True)
-class CalendarTool:
-    """The calendar as a synchronous tool executor over an injected clock.
+class CalendarEngine:
+    """Track-neutral calendar arithmetic over an injected clock.
 
     ``timezone`` is an optional ``tzinfo`` (``datetime.timezone.utc`` or a
     ``zoneinfo.ZoneInfo``) used for "now" and to interpret naive ISO text.
+    It holds no track: ``execute`` is the only method each twin adds, so the
+    sync and async tools share this engine instead of calling one another.
     """
 
     clock: Clock
@@ -294,7 +296,8 @@ class CalendarTool:
             seconds=delta.total_seconds(),
         )
 
-    def execute(self, call: ToolCall) -> ToolOutcome:
+    def outcome(self, call: ToolCall) -> ToolOutcome:
+        """Answer one call; a malformed request is a failed outcome, not a raise."""
         try:
             request = CalendarInput.from_arguments(call.arguments)
             result = self.answer(request)
@@ -303,20 +306,19 @@ class CalendarTool:
         return ToolOutcome.ok(result.render(), data=result.to_json())
 
 
-@dataclass(frozen=True)
-class AsyncCalendarTool:
-    """The asynchronous track of :class:`CalendarTool`: same public methods."""
+class CalendarTool(CalendarEngine):
+    """The calendar as a synchronous tool executor.
 
-    clock: Clock
-    timezone: tzinfo | None = None
+    It adds only the sync ``execute``; every calendar operation is the
+    shared :class:`CalendarEngine`'s.
+    """
 
-    @classmethod
-    def tool_spec(cls) -> ToolSpec:
-        return CalendarTool.tool_spec()
+    def execute(self, call: ToolCall) -> ToolOutcome:
+        return self.outcome(call)
 
-    @property
-    def spec(self) -> ToolSpec:
-        return self.tool_spec()
+
+class AsyncCalendarTool(CalendarEngine):
+    """The asynchronous twin of :class:`CalendarTool`: same public methods."""
 
     async def execute(self, call: ToolCall) -> ToolOutcome:
-        return CalendarTool(clock=self.clock, timezone=self.timezone).execute(call)
+        return self.outcome(call)

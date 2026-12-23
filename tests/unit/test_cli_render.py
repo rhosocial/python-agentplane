@@ -36,7 +36,7 @@ def _shell() -> tuple[AsyncCliShell, io.StringIO]:
         surfaces={"command": abare_surface("command")},
     )
     shell = AsyncCliShell(prog="test", out=out)
-    application.mount_async_cli(shell)
+    application.mount_cli(shell)
     return shell, out
 
 

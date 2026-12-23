@@ -371,7 +371,7 @@ class ServiceDeskApp:
             out=out,
             err=err,
         )
-        cls.application(store=store).mount_async_cli(shell)
+        cls.application(store=store).mount_cli(shell)
         return shell
 
 

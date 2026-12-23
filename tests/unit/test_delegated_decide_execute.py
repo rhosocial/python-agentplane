@@ -250,13 +250,13 @@ async def test_the_async_store_has_the_same_transitions() -> None:
 
 
 async def test_the_status_tool_reports_the_bounded_view() -> None:
-    from rhosocial.agentplane.security.delegated.actions.async_ import AsyncLinkStatus
+    from rhosocial.agentplane.security.delegated.actions.async_ import AsyncLinkStatusView
     from rhosocial.agentplane.security.delegated.base import DelegatedStateInput
 
     clock = Clock()
     store = AsyncInMemoryDelegatedLinkStore(usages=(_usage(),), clock=clock)
     link = await store.issue(purpose="rotate-token", requester="agent-1", name="alice")
-    action = AsyncLinkStatus(store)
+    action = AsyncLinkStatusView(store)
 
     unknown = await action.run(ActionContext(input=DelegatedStateInput("nope")))
     assert unknown == {"token": "nope", "state": "unknown"}
