@@ -93,7 +93,7 @@ class AsyncApplication:
 
         mount(self, app, delegated=delegated, csrf=csrf, templates=templates)
 
-    def mount_async_cli(self, shell: Any) -> None:
+    def mount_cli(self, shell: Any) -> None:
         shell.register(self)
 
     def forwarder(self, *, surface: str | None = None) -> AsyncSurfaceForwarder:

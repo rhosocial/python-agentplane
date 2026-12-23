@@ -219,10 +219,11 @@ class CalculatorInput:
 
 
 @dataclass(frozen=True)
-class CalculatorTool:
-    """The calculator as a synchronous tool executor.
+class CalculatorEngine:
+    """Track-neutral calculator tool: declaration and evaluation.
 
-    The shell only displays the outcome; evaluation stays server-side.
+    It holds no track: ``execute`` is the only method each twin adds, so the
+    sync and async tools share this engine instead of calling one another.
     """
 
     calculator: Calculator = field(default_factory=Calculator)
@@ -254,7 +255,8 @@ class CalculatorTool:
     def spec(self) -> ToolSpec:
         return self.tool_spec()
 
-    def execute(self, call: ToolCall) -> ToolOutcome:
+    def outcome(self, call: ToolCall) -> ToolOutcome:
+        """Evaluate one call; a bad expression is a failed outcome, not a raise."""
         try:
             request = CalculatorInput.from_arguments(call.arguments)
             result = self.calculator.evaluate(request.expression)
@@ -263,19 +265,18 @@ class CalculatorTool:
         return ToolOutcome.ok(result.render(), data=result.to_json())
 
 
-@dataclass(frozen=True)
-class AsyncCalculatorTool:
-    """The asynchronous track of :class:`CalculatorTool`: same public methods."""
+class CalculatorTool(CalculatorEngine):
+    """The calculator as a synchronous tool executor.
 
-    calculator: Calculator = field(default_factory=Calculator)
+    The shell only displays the outcome; evaluation stays server-side.
+    """
 
-    @classmethod
-    def tool_spec(cls) -> ToolSpec:
-        return CalculatorTool.tool_spec()
+    def execute(self, call: ToolCall) -> ToolOutcome:
+        return self.outcome(call)
 
-    @property
-    def spec(self) -> ToolSpec:
-        return self.tool_spec()
+
+class AsyncCalculatorTool(CalculatorEngine):
+    """The asynchronous twin of :class:`CalculatorTool`: same public methods."""
 
     async def execute(self, call: ToolCall) -> ToolOutcome:
-        return CalculatorTool(calculator=self.calculator).execute(call)
+        return self.outcome(call)

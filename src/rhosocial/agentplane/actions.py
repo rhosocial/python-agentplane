@@ -226,6 +226,23 @@ class ActionSpec:
         """Read-only actions default to idempotent; writes must declare it."""
         return True if self.idempotent is None else self.idempotent
 
+    def binding_for(self, protocol: str) -> Any:
+        """The binding declared for one surface protocol, or ``None``.
+
+        The declaration is the field set above, so the surface name selects a
+        field directly instead of probing for it. An unknown name is a
+        declaration error, not an empty answer.
+        """
+        if protocol == "rest":
+            return self.rest
+        if protocol == "cli":
+            return self.cli
+        if protocol == "mcp":
+            return self.mcp
+        if protocol == "web":
+            return self.web
+        raise ValidationError(f"unknown protocol {protocol!r}")
+
     def as_dict(self) -> dict[str, Any]:
         """Deterministic description used by ``Application.inventory()``."""
         return {

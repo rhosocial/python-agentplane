@@ -234,7 +234,7 @@ async def _sleep(
         await asyncio.sleep(delay)
 
 
-class AsyncLinkStatus(AsyncAction):
+class AsyncLinkStatusView(AsyncAction):
     """The requester's bounded view of one link (delegated_status)."""
 
     def __init__(self, store: AsyncDelegatedLinkStore) -> None:
@@ -301,7 +301,7 @@ def async_delegated_link_specs(
         ),
         ActionSpec(
             id="delegated.status",
-            action=AsyncLinkStatus(store),
+            action=AsyncLinkStatusView(store),
             track="async",
             summary="report a delegated link's bounded status",
             input=DelegatedStateInput,
@@ -378,7 +378,7 @@ def async_delegated_mcp_specs(
         ),
         ActionSpec(
             id="delegated.status",
-            action=AsyncLinkStatus(store),
+            action=AsyncLinkStatusView(store),
             track="async",
             summary=(
                 "report a delegated link's status without waiting: state, "

@@ -15,9 +15,12 @@ import math
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime
-from typing import Any, Protocol
+from typing import TYPE_CHECKING, Any, Protocol
 
 from ...errors import ValidationError
+
+if TYPE_CHECKING:
+    from ...context import ActionContext
 
 #: ``target param -> source``. Sources: ``"user"``, ``"scope"``, ``"ctx"`` or a
 #: field name carried by the link.
@@ -523,21 +526,18 @@ def params_match(approved: Mapping[str, Any] | None, presented: Mapping[str, Any
     return params_digest(approved) == params_digest(presented)
 
 
-def actor_requester(ctx: Any) -> str | None:
+def actor_requester(ctx: ActionContext) -> str | None:
     """Who asked for the link: a transport-provided requester, else the subject."""
-    transport = getattr(ctx, "transport", None) or {}
-    resources = getattr(ctx, "resources", None) or {}
     candidates = (
-        transport.get("requester"),
-        resources.get("requester"),
-        transport.get("mcp_client"),
+        ctx.transport.get("requester"),
+        ctx.resources.get("requester"),
+        ctx.transport.get("mcp_client"),
     )
     for candidate in candidates:
         if candidate:
             return str(candidate)
-    identity = getattr(ctx, "identity", None)
-    subject = getattr(identity, "subject", None) if identity is not None else None
-    return str(subject) if subject else None
+    identity = ctx.identity
+    return str(identity.subject) if identity is not None else None
 
 
 @dataclass(frozen=True)
@@ -844,10 +844,10 @@ class DelegatedPurposesInput:
 def map_params(
     usage: UsageEntry,
     delegation: Delegation,
-    ctx: Any,
+    ctx: ActionContext,
 ) -> dict[str, Any]:
     """Map authenticated identity and link fields into target parameters."""
-    identity = getattr(ctx, "identity", None)
+    identity = ctx.identity
     subject = delegation.subject or (identity.subject if identity is not None else None)
     scopes = identity.scopes if identity is not None else frozenset()
     kwargs: dict[str, Any] = {}

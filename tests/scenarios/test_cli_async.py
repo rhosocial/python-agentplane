@@ -12,7 +12,7 @@ from .support import async_application
 def _shell() -> tuple[AsyncCliShell, io.StringIO, io.StringIO]:
     out, err = io.StringIO(), io.StringIO()
     shell = AsyncCliShell(prog="test", out=out, err=err)
-    async_application().mount_async_cli(shell)
+    async_application().mount_cli(shell)
     return shell, out, err
 
 

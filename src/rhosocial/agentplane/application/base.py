@@ -95,7 +95,7 @@ def inventory(
     for mounted in actions:
         spec = mounted.spec
         if protocol is not None:
-            binding = getattr(spec, protocol)
+            binding = spec.binding_for(protocol)
             if binding is None or protocol not in spec.surfaces:
                 continue
         row = spec.as_dict()
