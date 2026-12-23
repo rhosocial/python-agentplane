@@ -229,8 +229,14 @@ def _make_view(
     return view
 
 
+#: Bound on the fields one form may carry. An editor page posts every block's
+#: controls inside one form, far past Starlette's 1000-field default; the cap
+#: still bounds a hostile body.
+MAX_FORM_FIELDS = 20_000
+
+
 async def _form(request: Request) -> dict[str, str]:
-    form = await request.form()
+    form = await request.form(max_fields=MAX_FORM_FIELDS)
     return {key: str(value) for key, value in form.items()}
 
 
