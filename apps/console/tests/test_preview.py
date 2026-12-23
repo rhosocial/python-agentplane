@@ -16,6 +16,7 @@ from rhosocial.agentplane.security.base import Principal  # noqa: E402
 PAGES = (
     "dashboard",
     "apps",
+    "assistant",
     "users",
     "roles",
     "groups",

@@ -11,17 +11,21 @@ appears below this line.
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 from pathlib import Path
 from typing import Any
 
 from jinja2 import Environment, FileSystemLoader, select_autoescape
+from rhosocial.webui import WebUIAssets
 
+from rhosocial.agentplane.assist import MessagePart
 from rhosocial.agentplane.core.locale import LocalePolicy
 from rhosocial.agentplane.security.base import Principal
 from rhosocial.agentplane.security.csrf.base import CsrfConfig, check, cookie_header
 from rhosocial.agentplane.shell.web.base import Page
 
 from .access import AccessPolicy, ConsolePermissions
+from .assistant import ConsoleAssistantPanel
 from .i18n import ConsoleLocales, Translations
 from .registry import AppRegistry
 from .settings import ConsoleSettings
@@ -125,6 +129,27 @@ class ConsolePages:
             active="/apps",
             next_path="/apps",
             cards=await self.registry.cards(),
+        )
+
+    async def assistant(
+        self,
+        principal: Principal | None,
+        *,
+        locale: str,
+        url: str,
+        parts: Iterable[MessagePart] = (),
+    ) -> Page:
+        """The assistant panel: the parts it is handed, each rendered as its type."""
+        refused = self.refuse(principal, url, ConsolePermissions.APPS_READ)
+        if refused is not None:
+            return refused
+        return self.render(
+            "assistant.html",
+            principal=principal,
+            locale=locale,
+            active="/assistant",
+            next_path="/assistant",
+            panel=ConsoleAssistantPanel.of(parts),
         )
 
     async def users(self, principal: Principal | None, *, locale: str, url: str) -> Page:
@@ -575,7 +600,7 @@ class ConsolePages:
         environment = self._environments.get(locale)
         if environment is None:
             environment = Environment(
-                loader=FileSystemLoader(str(TEMPLATES_DIR)),
+                loader=FileSystemLoader([str(TEMPLATES_DIR), str(WebUIAssets.macros_directory())]),
                 autoescape=select_autoescape(["html"]),
             )
             environment.add_extension("jinja2.ext.i18n")

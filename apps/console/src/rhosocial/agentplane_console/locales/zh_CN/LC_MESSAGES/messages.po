@@ -190,3 +190,9 @@ msgstr "移除"
 
 msgid "Resource"
 msgstr "资源"
+
+msgid "Assistant"
+msgstr "助手"
+
+msgid "The assistant has not produced any parts yet."
+msgstr "助手尚未产出任何部件。"

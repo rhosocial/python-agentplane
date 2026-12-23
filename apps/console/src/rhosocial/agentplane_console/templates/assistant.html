@@ -1,0 +1,27 @@
+{% extends "base.html" %}
+{% from "ui_parts.html" import ui_part %}
+{# apps/console/src/rhosocial/agentplane_console/templates/assistant.html
+ *
+ * The console's assistant panel. A UI part goes through the shared webui macro
+ * (server-side only: the macro emits markup and never reads a schema in the
+ * browser); a part that is not a UI part keeps the panel's plain rendering.
+ * The page carries no form handler of its own, so an action a part names is
+ * rendered as given and no console route is invented to answer it. #}
+{% block title %}{{ gettext("Assistant") }}{% endblock %}
+{% block head %}<link rel="stylesheet" href="/static/webui/css/50-patterns/ui-parts.css">{% endblock %}
+{% block content %}
+<section class="assistant-panel" aria-label="{{ gettext('Assistant') }}">
+  {% if panel.parts %}
+  {% for item in panel.parts %}
+  {% if item.ui %}{{ ui_part(item.ui) }}
+  {% else %}
+  <div class="assist-part assist-part--{{ item.kind }}" data-part="{{ item.kind }}">
+    <p class="assist-part__body">{{ item.text }}</p>
+  </div>
+  {% endif %}
+  {% endfor %}
+  {% else %}
+  <p class="empty">{{ gettext("The assistant has not produced any parts yet.") }}</p>
+  {% endif %}
+</section>
+{% endblock %}
