@@ -251,6 +251,23 @@ class FastApiConsole:
                 )
             )
 
+        @app.get("/assistant", response_class=HTMLResponse)
+        async def assistant(request: Request) -> Any:
+            """The assistant panel.
+
+            The console has no assist runtime yet, so the route renders the
+            panel's empty state: the page's contract is that it renders the
+            parts it is handed, and a deployment that feeds them replaces this
+            call rather than the template.
+            """
+            return self.respond(
+                await self.pages.assistant(
+                    request.state.principal,
+                    locale=request.state.locale,
+                    url=str(request.url),
+                )
+            )
+
         @app.get("/users", response_class=HTMLResponse)
         async def users(request: Request) -> Any:
             return self.respond(

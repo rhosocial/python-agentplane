@@ -190,3 +190,9 @@ msgstr "إزالة"
 
 msgid "Resource"
 msgstr "المورد"
+
+msgid "Assistant"
+msgstr "المساعد"
+
+msgid "The assistant has not produced any parts yet."
+msgstr "لم ينتج المساعد أي أجزاء بعد."

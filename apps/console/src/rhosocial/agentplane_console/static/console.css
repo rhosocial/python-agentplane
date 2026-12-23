@@ -70,3 +70,12 @@
 .item time { display: block; color: var(--muted); font-size: 0.78rem; }
 .search { margin-block-end: 1rem; }
 .search input { min-inline-size: 16rem; }
+
+/* The assistant panel: one column of parts. The UI parts carry their own
+ * styles from webui's ui-parts.css; a non-UI part keeps only the console's
+ * spacing and its data-part hook. */
+.assistant-panel { display: grid; gap: 0.75rem; }
+.assist-part {
+  background: var(--surface); border: 1px solid var(--border);
+  border-radius: var(--radius); padding: 0.75rem 1rem;
+}

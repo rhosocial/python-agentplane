@@ -190,3 +190,9 @@ msgstr "Удалить"
 
 msgid "Resource"
 msgstr "Ресурс"
+
+msgid "Assistant"
+msgstr "Помощник"
+
+msgid "The assistant has not produced any parts yet."
+msgstr "Помощник ещё не создал ни одной части."

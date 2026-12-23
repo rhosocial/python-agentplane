@@ -13,6 +13,20 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
+from rhosocial.agentplane.assist import (
+    MessagePart,
+    TextPart,
+    UIChoicePart,
+    UIConfirmPart,
+    UIDiffPart,
+    UIErrorPart,
+    UIField,
+    UIFormPart,
+    UIMediaPart,
+    UIOption,
+    UITablePart,
+    UITextPart,
+)
 from rhosocial.agentplane.registry.manifest import WidgetDescriptor
 from rhosocial.agentplane.security.base import Principal
 
@@ -193,6 +207,52 @@ class PreviewRegistry:
         )
 
 
+class PreviewAssistant:
+    """One assistant panel carrying a part of every kind the console renders."""
+
+    @classmethod
+    def parts(cls) -> tuple[MessagePart, ...]:
+        return (
+            UITextPart(id="ui-text-1", text="Two applications answered; one did not."),
+            UIFormPart(
+                id="ui-form-1",
+                title="Invite an operator",
+                fields=(UIField("email", "Email", "text"), UIField("note", "Note", "textarea")),
+                submit_label="Invite",
+                action="/assistant",
+            ),
+            UIConfirmPart(
+                id="ui-confirm-1",
+                prompt="Drop the auditor role?",
+                confirm_label="Drop",
+                cancel_label="Cancel",
+                action="/assistant",
+            ),
+            UIChoicePart(
+                id="ui-choice-1",
+                prompt="Which realm?",
+                options=(UIOption("console", "Console"), UIOption("tracker", "Tracker")),
+                action="/assistant",
+            ),
+            UIDiffPart(id="ui-diff-1", label="audit.html", before="Old label", after="New label"),
+            UITablePart(
+                id="ui-table-1",
+                columns=("App", "State"),
+                rows=(("ghat", "reachable"), ("broken", "unreachable")),
+            ),
+            UIErrorPart(
+                id="ui-error-1",
+                code="registry_unavailable",
+                message="The registry did not answer.",
+                retryable=True,
+            ),
+            # Outside the catalogue: the console has no media resolver, so this
+            # part is shown as its reference text.
+            UIMediaPart(id="ui-media-1", media_id="sha256:1f", alt="Console screenshot"),
+            TextPart(id="text-1", text="Step 1: read the registry."),
+        )
+
+
 class PreviewPages:
     """The fixture pages, rendered for one or more locales."""
 
@@ -229,6 +289,15 @@ class PreviewPages:
         return [
             ("dashboard", await pages.dashboard(principal, locale=locale, url="/")),
             ("apps", await pages.applications(principal, locale=locale, url="/apps")),
+            (
+                "assistant",
+                await pages.assistant(
+                    principal,
+                    locale=locale,
+                    url="/assistant",
+                    parts=PreviewAssistant.parts(),
+                ),
+            ),
             ("users", await pages.users(principal, locale=locale, url="/users")),
             ("roles", await pages.roles(principal, locale=locale, url="/roles")),
             ("groups", await pages.groups(principal, locale=locale, url="/groups")),

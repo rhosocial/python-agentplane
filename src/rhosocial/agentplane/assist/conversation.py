@@ -10,7 +10,7 @@ carry the tool state machine. Media is always a reference by id, never bytes.
 from __future__ import annotations
 
 from collections.abc import Mapping
-from dataclasses import dataclass, fields
+from dataclasses import dataclass, field, fields
 from enum import Enum
 from typing import Any, ClassVar
 from uuid import UUID
@@ -43,6 +43,15 @@ class PartKind(str, Enum):
     CHANGE = "change"
     SUMMARY = "summary"
     STEP = "step"
+    UI_TEXT = "ui_text"
+    UI_MARKDOWN = "ui_markdown"
+    UI_FORM = "ui_form"
+    UI_CONFIRM = "ui_confirm"
+    UI_CHOICE = "ui_choice"
+    UI_DIFF = "ui_diff"
+    UI_TABLE = "ui_table"
+    UI_MEDIA = "ui_media"
+    UI_ERROR = "ui_error"
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -299,6 +308,416 @@ class StepPart(MessagePart):
         )
 
 
+#: Tones a UI text part can carry.
+UI_TEXT_TONES: frozenset[str] = frozenset({"info", "notice", "muted"})
+
+#: Field types a UI form field can declare.
+UI_FIELD_TYPES: frozenset[str] = frozenset(
+    {"text", "textarea", "number", "date", "select", "checkbox"}
+)
+
+
+@dataclass(frozen=True)
+class UIField:
+    """One input of a UI form: a name, a label and a constrained type."""
+
+    name: str
+    label: str
+    field_type: str = "text"
+
+    def __post_init__(self) -> None:
+        if not self.name:
+            raise ValidationError("ui field needs a non-empty name")
+        if not self.label:
+            raise ValidationError("ui field needs a non-empty label")
+        if self.field_type not in UI_FIELD_TYPES:
+            raise ValidationError(
+                f"ui field type {self.field_type!r} must be one of {sorted(UI_FIELD_TYPES)}"
+            )
+
+    def to_json(self) -> dict[str, Any]:
+        return {
+            "schema_version": SCHEMA_VERSION,
+            "name": self.name,
+            "label": self.label,
+            "field_type": self.field_type,
+        }
+
+    @classmethod
+    def from_json(cls, data: Mapping[str, Any]) -> UIField:
+        where = "ui field"
+        payload = JsonShape.fields(
+            data, {"schema_version", "name", "label", "field_type"}, where=where
+        )
+        JsonShape.version(payload, where=where)
+        return cls(
+            name=JsonShape.text(payload, "name", where=where),
+            label=JsonShape.text(payload, "label", where=where),
+            field_type=JsonShape.text(payload, "field_type", where=where),
+        )
+
+
+@dataclass(frozen=True)
+class UIOption:
+    """One choice of a UI choice part: the submitted value and its label."""
+
+    value: str
+    label: str
+
+    def __post_init__(self) -> None:
+        if not self.value:
+            raise ValidationError("ui option needs a non-empty value")
+        if not self.label:
+            raise ValidationError("ui option needs a non-empty label")
+
+    def to_json(self) -> dict[str, Any]:
+        return {
+            "schema_version": SCHEMA_VERSION,
+            "value": self.value,
+            "label": self.label,
+        }
+
+    @classmethod
+    def from_json(cls, data: Mapping[str, Any]) -> UIOption:
+        where = "ui option"
+        payload = JsonShape.fields(data, {"schema_version", "value", "label"}, where=where)
+        JsonShape.version(payload, where=where)
+        return cls(
+            value=JsonShape.text(payload, "value", where=where),
+            label=JsonShape.text(payload, "label", where=where),
+        )
+
+
+@dataclass(frozen=True, kw_only=True)
+class UIPart(MessagePart):
+    """Base of the presentation parts a surface renders as interface elements.
+
+    A UI part describes an element (text, form, table...) in typed data; it
+    never carries HTML or a model-supplied schema to interpret. The concrete
+    kind is still a class variable: a caller picks the class, and a renderer
+    dispatches on ``kind`` against the surface's catalog.
+    """
+
+
+@dataclass(frozen=True, kw_only=True)
+class UITextPart(UIPart):
+    """Short interface text with a display tone."""
+
+    kind: ClassVar[PartKind] = PartKind.UI_TEXT
+    text: str = ""
+    tone: str = "info"
+
+    def __post_init__(self) -> None:
+        super().__post_init__()
+        if not isinstance(self.text, str):
+            raise ValidationError("ui text part text must be a string")
+        if self.tone not in UI_TEXT_TONES:
+            raise ValidationError(
+                f"ui text part tone {self.tone!r} must be one of {sorted(UI_TEXT_TONES)}"
+            )
+
+    @classmethod
+    def from_json(cls, data: Mapping[str, Any]) -> UITextPart:
+        payload = cls.fields_of(data)
+        where = "ui text part"
+        return cls(
+            id=JsonShape.text(payload, "id", where=where),
+            finished=JsonShape.boolean(payload, "finished", where=where),
+            text=JsonShape.text(payload, "text", where=where),
+            tone=JsonShape.text(payload, "tone", where=where),
+        )
+
+
+@dataclass(frozen=True, kw_only=True)
+class UIMarkdownPart(UIPart):
+    """Markdown the renderer decides how to display; never raw HTML."""
+
+    kind: ClassVar[PartKind] = PartKind.UI_MARKDOWN
+    markdown: str = ""
+
+    def __post_init__(self) -> None:
+        super().__post_init__()
+        if not isinstance(self.markdown, str):
+            raise ValidationError("ui markdown part markdown must be a string")
+
+    @classmethod
+    def from_json(cls, data: Mapping[str, Any]) -> UIMarkdownPart:
+        payload = cls.fields_of(data)
+        where = "ui markdown part"
+        return cls(
+            id=JsonShape.text(payload, "id", where=where),
+            finished=JsonShape.boolean(payload, "finished", where=where),
+            markdown=JsonShape.text(payload, "markdown", where=where),
+        )
+
+
+@dataclass(frozen=True, kw_only=True)
+class UIFormPart(UIPart):
+    """A form of typed fields submitted to a registered action."""
+
+    kind: ClassVar[PartKind] = PartKind.UI_FORM
+    title: str
+    fields: tuple[UIField, ...] = ()
+    submit_label: str = "Submit"
+    action: str = ""
+
+    def __post_init__(self) -> None:
+        super().__post_init__()
+        if not self.title:
+            raise ValidationError("ui form part needs a non-empty title")
+        if not self.action:
+            raise ValidationError("ui form part needs a non-empty action")
+        if not self.submit_label:
+            raise ValidationError("ui form part needs a non-empty submit_label")
+        declared = tuple(self.fields)
+        if not declared:
+            raise ValidationError("ui form part needs at least one field")
+        names: set[str] = set()
+        for item in declared:
+            if not isinstance(item, UIField):
+                raise ValidationError("ui form part fields must be UIField")
+            if item.name in names:
+                raise ValidationError(f"duplicate ui form field name {item.name!r}")
+            names.add(item.name)
+        object.__setattr__(self, "fields", declared)
+
+    @classmethod
+    def from_json(cls, data: Mapping[str, Any]) -> UIFormPart:
+        payload = cls.fields_of(data)
+        where = "ui form part"
+        return cls(
+            id=JsonShape.text(payload, "id", where=where),
+            finished=JsonShape.boolean(payload, "finished", where=where),
+            title=JsonShape.text(payload, "title", where=where),
+            fields=tuple(
+                UIField.from_json(item) for item in JsonShape.items(payload, "fields", where=where)
+            ),
+            submit_label=JsonShape.text(payload, "submit_label", where=where),
+            action=JsonShape.text(payload, "action", where=where),
+        )
+
+
+@dataclass(frozen=True, kw_only=True)
+class UIConfirmPart(UIPart):
+    """A yes/no decision on a registered action, with the values it submits."""
+
+    kind: ClassVar[PartKind] = PartKind.UI_CONFIRM
+    prompt: str
+    confirm_label: str = "Confirm"
+    cancel_label: str = "Cancel"
+    action: str = ""
+    values: Mapping[str, Any] = field(default_factory=dict)
+
+    def __post_init__(self) -> None:
+        super().__post_init__()
+        if not self.prompt:
+            raise ValidationError("ui confirm part needs a non-empty prompt")
+        if not self.action:
+            raise ValidationError("ui confirm part needs a non-empty action")
+        if not self.confirm_label:
+            raise ValidationError("ui confirm part needs a non-empty confirm_label")
+        if not self.cancel_label:
+            raise ValidationError("ui confirm part needs a non-empty cancel_label")
+        object.__setattr__(
+            self, "values", JsonShape.native(self.values, where="ui confirm part values")
+        )
+
+    @classmethod
+    def from_json(cls, data: Mapping[str, Any]) -> UIConfirmPart:
+        payload = cls.fields_of(data)
+        where = "ui confirm part"
+        return cls(
+            id=JsonShape.text(payload, "id", where=where),
+            finished=JsonShape.boolean(payload, "finished", where=where),
+            prompt=JsonShape.text(payload, "prompt", where=where),
+            confirm_label=JsonShape.text(payload, "confirm_label", where=where),
+            cancel_label=JsonShape.text(payload, "cancel_label", where=where),
+            action=JsonShape.text(payload, "action", where=where),
+            values=JsonShape.object(payload.get("values"), where=f"{where}.values"),
+        )
+
+
+@dataclass(frozen=True, kw_only=True)
+class UIChoicePart(UIPart):
+    """A single choice among typed options, submitted to a registered action."""
+
+    kind: ClassVar[PartKind] = PartKind.UI_CHOICE
+    prompt: str
+    options: tuple[UIOption, ...] = ()
+    action: str = ""
+
+    def __post_init__(self) -> None:
+        super().__post_init__()
+        if not self.prompt:
+            raise ValidationError("ui choice part needs a non-empty prompt")
+        if not self.action:
+            raise ValidationError("ui choice part needs a non-empty action")
+        declared = tuple(self.options)
+        if not declared:
+            raise ValidationError("ui choice part needs at least one option")
+        values: set[str] = set()
+        for item in declared:
+            if not isinstance(item, UIOption):
+                raise ValidationError("ui choice part options must be UIOption")
+            if item.value in values:
+                raise ValidationError(f"duplicate ui choice option value {item.value!r}")
+            values.add(item.value)
+        object.__setattr__(self, "options", declared)
+
+    @classmethod
+    def from_json(cls, data: Mapping[str, Any]) -> UIChoicePart:
+        payload = cls.fields_of(data)
+        where = "ui choice part"
+        return cls(
+            id=JsonShape.text(payload, "id", where=where),
+            finished=JsonShape.boolean(payload, "finished", where=where),
+            prompt=JsonShape.text(payload, "prompt", where=where),
+            options=tuple(
+                UIOption.from_json(item)
+                for item in JsonShape.items(payload, "options", where=where)
+            ),
+            action=JsonShape.text(payload, "action", where=where),
+        )
+
+
+@dataclass(frozen=True, kw_only=True)
+class UIDiffPart(UIPart):
+    """A before/after pair shown as a diff; the renderer computes the hunks."""
+
+    kind: ClassVar[PartKind] = PartKind.UI_DIFF
+    before: str = ""
+    after: str = ""
+    label: str = ""
+
+    def __post_init__(self) -> None:
+        super().__post_init__()
+        if not isinstance(self.before, str):
+            raise ValidationError("ui diff part before must be a string")
+        if not isinstance(self.after, str):
+            raise ValidationError("ui diff part after must be a string")
+        if not isinstance(self.label, str):
+            raise ValidationError("ui diff part label must be a string")
+
+    @classmethod
+    def from_json(cls, data: Mapping[str, Any]) -> UIDiffPart:
+        payload = cls.fields_of(data)
+        where = "ui diff part"
+        return cls(
+            id=JsonShape.text(payload, "id", where=where),
+            finished=JsonShape.boolean(payload, "finished", where=where),
+            before=JsonShape.text(payload, "before", where=where),
+            after=JsonShape.text(payload, "after", where=where),
+            label=JsonShape.text(payload, "label", where=where),
+        )
+
+
+@dataclass(frozen=True, kw_only=True)
+class UITablePart(UIPart):
+    """A rectangular table: every row has exactly one cell per column."""
+
+    kind: ClassVar[PartKind] = PartKind.UI_TABLE
+    columns: tuple[str, ...] = ()
+    rows: tuple[tuple[str, ...], ...] = ()
+
+    def __post_init__(self) -> None:
+        super().__post_init__()
+        columns = tuple(self.columns)
+        if not columns:
+            raise ValidationError("ui table part needs at least one column")
+        if any(not isinstance(item, str) or not item for item in columns):
+            raise ValidationError("ui table part columns must be non-empty strings")
+        if len(set(columns)) != len(columns):
+            raise ValidationError("ui table part columns must be unique")
+        rows: list[tuple[str, ...]] = []
+        for row in self.rows:
+            cells = tuple(row)
+            if len(cells) != len(columns):
+                raise ValidationError(
+                    f"ui table part row has {len(cells)} cells for {len(columns)} columns"
+                )
+            if any(not isinstance(cell, str) for cell in cells):
+                raise ValidationError("ui table part cells must be strings")
+            rows.append(cells)
+        object.__setattr__(self, "columns", columns)
+        object.__setattr__(self, "rows", tuple(rows))
+
+    @classmethod
+    def from_json(cls, data: Mapping[str, Any]) -> UITablePart:
+        payload = cls.fields_of(data)
+        where = "ui table part"
+        rows: list[tuple[str, ...]] = []
+        for row in JsonShape.items(payload, "rows", where=where):
+            rows.append(tuple(JsonShape.items({"row": row}, "row", where=f"{where}.rows")))
+        return cls(
+            id=JsonShape.text(payload, "id", where=where),
+            finished=JsonShape.boolean(payload, "finished", where=where),
+            columns=tuple(JsonShape.items(payload, "columns", where=where)),
+            rows=tuple(rows),
+        )
+
+
+@dataclass(frozen=True, kw_only=True)
+class UIMediaPart(UIPart):
+    """A media reference by id, never the bytes."""
+
+    kind: ClassVar[PartKind] = PartKind.UI_MEDIA
+    media_id: str
+    alt: str = ""
+    caption: str = ""
+
+    def __post_init__(self) -> None:
+        super().__post_init__()
+        if not self.media_id:
+            raise ValidationError("ui media part needs a non-empty media_id")
+        if not isinstance(self.alt, str):
+            raise ValidationError("ui media part alt must be a string")
+        if not isinstance(self.caption, str):
+            raise ValidationError("ui media part caption must be a string")
+
+    @classmethod
+    def from_json(cls, data: Mapping[str, Any]) -> UIMediaPart:
+        payload = cls.fields_of(data)
+        where = "ui media part"
+        return cls(
+            id=JsonShape.text(payload, "id", where=where),
+            finished=JsonShape.boolean(payload, "finished", where=where),
+            media_id=JsonShape.text(payload, "media_id", where=where),
+            alt=JsonShape.text(payload, "alt", where=where),
+            caption=JsonShape.text(payload, "caption", where=where),
+        )
+
+
+@dataclass(frozen=True, kw_only=True)
+class UIErrorPart(UIPart):
+    """A failure shown to the user, with whether retrying can help."""
+
+    kind: ClassVar[PartKind] = PartKind.UI_ERROR
+    code: str
+    message: str
+    retryable: bool = False
+
+    def __post_init__(self) -> None:
+        super().__post_init__()
+        if not self.code:
+            raise ValidationError("ui error part needs a non-empty code")
+        if not self.message:
+            raise ValidationError("ui error part needs a non-empty message")
+        if not isinstance(self.retryable, bool):
+            raise ValidationError("ui error part retryable must be a boolean")
+
+    @classmethod
+    def from_json(cls, data: Mapping[str, Any]) -> UIErrorPart:
+        payload = cls.fields_of(data)
+        where = "ui error part"
+        return cls(
+            id=JsonShape.text(payload, "id", where=where),
+            finished=JsonShape.boolean(payload, "finished", where=where),
+            code=JsonShape.text(payload, "code", where=where),
+            message=JsonShape.text(payload, "message", where=where),
+            retryable=JsonShape.boolean(payload, "retryable", where=where),
+        )
+
+
 #: The discriminated-union registry: one class per part kind.
 PART_TYPES: dict[PartKind, type[MessagePart]] = {
     PartKind.TEXT: TextPart,
@@ -309,6 +728,15 @@ PART_TYPES: dict[PartKind, type[MessagePart]] = {
     PartKind.CHANGE: ChangePart,
     PartKind.SUMMARY: SummaryPart,
     PartKind.STEP: StepPart,
+    PartKind.UI_TEXT: UITextPart,
+    PartKind.UI_MARKDOWN: UIMarkdownPart,
+    PartKind.UI_FORM: UIFormPart,
+    PartKind.UI_CONFIRM: UIConfirmPart,
+    PartKind.UI_CHOICE: UIChoicePart,
+    PartKind.UI_DIFF: UIDiffPart,
+    PartKind.UI_TABLE: UITablePart,
+    PartKind.UI_MEDIA: UIMediaPart,
+    PartKind.UI_ERROR: UIErrorPart,
 }
 
 

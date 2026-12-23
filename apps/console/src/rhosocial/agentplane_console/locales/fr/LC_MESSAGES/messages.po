@@ -190,3 +190,9 @@ msgstr "Retirer"
 
 msgid "Resource"
 msgstr "Ressource"
+
+msgid "Assistant"
+msgstr "Assistant"
+
+msgid "The assistant has not produced any parts yet."
+msgstr "L'assistant n'a encore produit aucune partie."

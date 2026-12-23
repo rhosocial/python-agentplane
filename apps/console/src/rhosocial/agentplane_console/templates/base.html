@@ -8,6 +8,7 @@
   <link rel="stylesheet" href="/static/webui/tokens.css">
   <link rel="stylesheet" href="/static/webui/base.css">
   <link rel="stylesheet" href="/static/console.css">
+  {% block head %}{% endblock %}
 </head>
 <body>
   <header class="topbar">
@@ -16,6 +17,7 @@
       <nav class="nav" aria-label="{{ gettext('Main') }}">
         <a class="nav__link{% if active == '/' %} is-active{% endif %}" href="/">{{ gettext("Dashboard") }}</a>
         <a class="nav__link{% if active == '/apps' %} is-active{% endif %}" href="/apps">{{ gettext("Applications") }}</a>
+        <a class="nav__link{% if active == '/assistant' %} is-active{% endif %}" href="/assistant">{{ gettext("Assistant") }}</a>
         {% if 'console.users:read' in permissions %}<a class="nav__link{% if active == '/users' %} is-active{% endif %}" href="/users">{{ gettext("Users") }}</a>{% endif %}
         {% if 'console.users:read' in permissions %}<a class="nav__link{% if active == '/accounts' %} is-active{% endif %}" href="/accounts">{{ gettext("Accounts") }}</a>{% endif %}
         {% if 'console.roles:read' in permissions %}<a class="nav__link{% if active == '/roles' %} is-active{% endif %}" href="/roles">{{ gettext("Roles") }}</a>{% endif %}
