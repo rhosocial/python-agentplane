@@ -26,6 +26,10 @@ class ConsoleSettings:
     login_url: str = ""
     #: The cookie the user app writes the access token into.
     cookie_name: str = "RHOSOCIAL_ACCESS"
+    #: The double-submit CSRF cookie. The console reads the token the identity
+    #: application put there and sets it back on its own pages, so the name is
+    #: the deployment's value, matching the user app's ``USER_CSRF_COOKIE``.
+    csrf_cookie: str = "csrf_token"
     #: A token scope that marks an administrator.
     admin_scope: str = "console.admin:admin"
     #: A realm role that marks an administrator (Keycloak's own vocabulary).
@@ -85,6 +89,7 @@ class ConsoleSettings:
             audience=os.getenv("CONSOLE_AUDIENCE", "console"),
             login_url=os.getenv("CONSOLE_LOGIN_URL", ""),
             cookie_name=os.getenv("CONSOLE_COOKIE", "RHOSOCIAL_ACCESS"),
+            csrf_cookie=os.getenv("CONSOLE_CSRF_COOKIE", "csrf_token"),
             admin_scope=os.getenv("CONSOLE_ADMIN_SCOPE", "console.admin:admin"),
             admin_role=os.getenv("CONSOLE_ADMIN_ROLE", "console-admin"),
             apps=cls._urls(os.getenv("CONSOLE_APPS", "")),

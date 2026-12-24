@@ -35,7 +35,7 @@ class SessionIdentity:
         self,
         resolver: AsyncPrincipalResolver,
         *,
-        cookie_name: str = "RHOSOCIAL_ACCESS",
+        cookie_name: str,
     ) -> None:
         self._resolver = resolver
         self._cookie_name = cookie_name

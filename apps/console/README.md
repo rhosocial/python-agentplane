@@ -73,6 +73,7 @@ Configuration (`CONSOLE_*`):
 | `CONSOLE_AUDIENCE` | `console` | the audience this console's tokens carry |
 | `CONSOLE_LOGIN_URL` | empty | where an anonymous visitor signs in (user app `/auth/continue`) |
 | `CONSOLE_COOKIE` | `RHOSOCIAL_ACCESS` | the cookie the user app writes |
+| `CONSOLE_CSRF_COOKIE` | `csrf_token` | the double-submit cookie the user app writes and the console echoes |
 | `CONSOLE_ADMIN_SCOPE` | `console.admin:admin` | a scope that marks an administrator |
 | `CONSOLE_ADMIN_ROLE` | `console-admin` | a realm role that does the same |
 | `CONSOLE_APPS` | empty | comma-separated base URLs of applications |

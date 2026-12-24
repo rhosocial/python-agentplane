@@ -58,7 +58,9 @@ class ConsolePages:
         self.identity = identity
         self.widgets = widgets or WidgetService()
         self.registry = registry or AppRegistry(settings.apps, ttl_seconds=settings.cache_seconds)
-        self.csrf = csrf or CsrfConfig(secure=bool(settings.issuer))
+        self.csrf = csrf or CsrfConfig(
+            secure=bool(settings.issuer), cookie_name=settings.csrf_cookie
+        )
         self._environments: dict[str, Any] = {}
 
     # --- policy -------------------------------------------------------------
