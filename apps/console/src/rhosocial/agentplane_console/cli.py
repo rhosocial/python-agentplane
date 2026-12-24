@@ -60,8 +60,6 @@ class ConsoleCommand:
         if command == "doctor":
             return run_coroutine(self.doctor(settings))
         if command == "db":
-            if args.action == "migrate":
-                return run_coroutine(self.db_migrate(settings))
             return run_coroutine(self.db_status(settings))
         if command == "config":
             return run_coroutine(self.config_command(settings, args))
@@ -86,8 +84,8 @@ class ConsoleCommand:
 
         sub.add_parser("doctor", help="check configuration, database, Keycloak and apps")
 
-        db = sub.add_parser("db", help="report or initialize the console's tables")
-        db.add_argument("action", choices=["status", "migrate"])
+        db = sub.add_parser("db", help="report the console's tables")
+        db.add_argument("action", choices=["status"])
 
         apps = sub.add_parser("apps", help="export the application catalogue")
         apps.add_argument("action", choices=["export"])
@@ -242,18 +240,6 @@ class ConsoleCommand:
             counts = await UserDirectory(backend).table_counts()
             for name, value in counts.items():
                 sys.stdout.write(f"{name}={value}\n")
-        finally:
-            await backend.disconnect()
-        return 0
-
-    async def db_migrate(self, settings: ConsoleSettings) -> int:
-        """Create the console's own tables (system_settings) when they are missing."""
-        from .config import ConfigStore
-
-        backend = await self.connect(settings)
-        try:
-            await ConfigStore(backend).migrate()
-            sys.stdout.write("system_settings: ready\n")
         finally:
             await backend.disconnect()
         return 0

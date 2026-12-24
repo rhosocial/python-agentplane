@@ -18,6 +18,10 @@ Three pieces:
 
 The store binds the library's models to its backend per call, exactly as the
 organisation service does, because model binding is class-level state.
+
+The table itself is created by the deployment, not by this module: its DDL is a
+named query under :mod:`rhosocial.agentplane_console.schema`, applied with the
+backend CLI. Nothing here issues DDL.
 """
 
 from __future__ import annotations
@@ -189,32 +193,6 @@ class ConfigStore:
         self._codec = codec
         self._loaded: dict[str, Any] = {}
         self._lock = asyncio.Lock()
-
-    # --- schema ------------------------------------------------------------
-
-    async def migrate(self) -> None:
-        """Create this store's table when the deployment has not yet.
-
-        The identity schema belongs to the identity application; this one table
-        belongs to the console, so the console owns its creation. The statement
-        is derived from the model itself (the backend's table DDL), not written
-        by hand, so a field added to the model is a column here too.
-        """
-        from rhosocial.activerecord.backend.options import ExecutionOptions
-        from rhosocial.activerecord.backend.schema import StatementType
-        from rhosocial.activerecord.base.derivation import _TableDeriver
-
-        async with self._binding():
-            deriver = _TableDeriver(AsyncSystemSetting, self._backend.dialect)
-            statements = deriver.create_statements(
-                prefer_inline=self._backend.dialect.supports_inline_index(),
-                if_not_exists=self._backend.dialect.supports_if_exists_table(),
-            )
-            for statement in statements:
-                sql, params = statement.to_sql()
-                await self._backend.execute(
-                    sql, params, options=ExecutionOptions(stmt_type=StatementType.DDL)
-                )
 
     # --- reading -----------------------------------------------------------
 

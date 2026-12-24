@@ -27,6 +27,11 @@ from rhosocial.activerecord.backend.impl.sqlite.backend import (  # noqa: E402
 from rhosocial.activerecord.backend.impl.sqlite.config import (  # noqa: E402
     SQLiteConnectionConfig,
 )
+from rhosocial.activerecord.backend.named_expression import (  # noqa: E402
+    resolve_named_expression,
+)
+from rhosocial.activerecord.backend.options import ExecutionOptions  # noqa: E402
+from rhosocial.activerecord.backend.schema import StatementType  # noqa: E402
 from rhosocial.agentplane_console.cli import ConsoleCommand  # noqa: E402
 from rhosocial.agentplane_console.config import (  # noqa: E402
     AsyncSystemSetting,
@@ -43,6 +48,20 @@ from rhosocial.user.identity.models import AsyncUser  # noqa: E402, F401
 from rhosocial.user.schema import create_all_async, drop_all_async  # noqa: E402
 
 
+async def _apply_definition(backend: Any, name: str) -> None:
+    """Apply one of the console's SQLite schema definitions to *backend*.
+
+    The table's DDL is a named expression (``schema/sqlite.py``), the same one
+    the deployment applies; a test resolves that definition instead of spelling
+    the table a second time.
+    """
+    expression = resolve_named_expression(
+        f"rhosocial.agentplane_console.schema.sqlite.{name}", backend.dialect
+    )
+    sql, params = expression.to_sql()
+    await backend.execute(sql, params, options=ExecutionOptions(stmt_type=StatementType.DDL))
+
+
 @pytest_asyncio.fixture
 async def backend(tmp_path: Path) -> AsyncIterator[Any]:
     """A SQLite database with the identity schema and the console's table."""
@@ -51,7 +70,7 @@ async def backend(tmp_path: Path) -> AsyncIterator[Any]:
     storage = AsyncSystemSetting.backend()
     AsyncAuditLog.__backend__ = storage
     await create_all_async(storage)
-    await ConfigStore(storage).migrate()
+    await _apply_definition(storage, "system_settings")
     try:
         yield storage
     finally:
@@ -65,8 +84,9 @@ def _codec() -> SecretCodec:
     return SecretCodec([Fernet.generate_key().decode("ascii")])
 
 
-async def test_migrate_is_idempotent(backend: Any) -> None:
-    await ConfigStore(backend).migrate()
+async def test_the_named_definition_is_idempotent(backend: Any) -> None:
+    """SQLite's ``IF NOT EXISTS`` lets the deployment re-apply the table."""
+    await _apply_definition(backend, "system_settings")
 
     assert await AsyncSystemSetting.query().count() == 0
 
