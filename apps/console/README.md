@@ -94,7 +94,8 @@ Configuration (`CONSOLE_*`):
 
 Settings that change between deployments (and between restarts) live in the
 `system_settings` table instead of the environment: `agentplane-console config`
-reads and writes them, and `agentplane-console db migrate` creates the table.
+reads and writes them. The table itself is created by the deployment from a
+named query (see [Schema](#schema)); the console never issues DDL.
 
 Sources are layered, later ones winning:
 
@@ -129,15 +130,59 @@ The identity schema is the identity application's: `rar-user init` creates it,
 and the console only reads it. Starting the console against an empty database
 fails rather than creating a second copy of the tables.
 
+### Schema
+
+The console owns exactly one table, `system_settings`. Its DDL is a **named
+query**: a plain `dialect`-first function returning a typed statement built on
+that backend's own DDL, one module per backend.
+
+| Module | Functions | Used by |
+|---|---|---|
+| `rhosocial.agentplane_console.schema.postgres` | `system_settings`, `system_settings_drop` | the deployment |
+| `rhosocial.agentplane_console.schema.sqlite` | `system_settings`, `system_settings_drop` | tests and local runs |
+
+A deploy applies the PostgreSQL module with the backend CLI:
+
+```bash
+python -m rhosocial.activerecord.backend.impl.postgres named-expression \
+    rhosocial.agentplane_console.schema.postgres.system_settings \
+    --force --host <host> --database <db> --username <user>
+```
+
+Discovery and validation of the definitions need no database:
+
+```bash
+python -m rhosocial.activerecord.backend.impl.postgres named-expression \
+    rhosocial.agentplane_console.schema.postgres --list
+python -m rhosocial.activerecord.backend.impl.postgres named-expression \
+    rhosocial.agentplane_console.schema.postgres.system_settings --describe
+```
+
+> The `named-expression` command executes only `Executable` statements
+> (DQL/DML). A typed `CreateTableStatement` carries no `statement_type`, so
+> today `--dry-run` prints just its type name and execution refuses it. Until
+> the backend CLI applies DDL, create the table from a migration context (a
+> migration function calling
+> `ctx.apply(resolve_named_expression(FQN, ctx.dialect))`) or apply the same
+> definition programmatically, exactly as the tests do
+> (`resolve_named_expression` plus `backend.execute` with
+> `ExecutionOptions(stmt_type=StatementType.DDL)`).
+
+The console itself never issues DDL: `agentplane-console db status` reports
+what exists, and neither `serve` nor `config` creates a table. `AsyncSystemSetting`
+in `config.py` declares the row the console reads and writes; the named query
+above is the one place the table is spelled.
+
 ### Database ownership
 
-The console only owns and migrates its own tables (`system_settings`); the
-identity schema belongs to the user application. It never creates, migrates or
-administers the database of a domain application: each domain application
-brings its own database configuration and migrations. When a deployment
-actually shares one database, applications keep their own tables in their own
-schema or prefix them with the application namespace so names cannot collide,
-and no application shares tables or joins across another domain's tables.
+The console only owns its own table (`system_settings`), whose DDL lives in the
+named queries above; the identity schema belongs to the user application. It
+never creates, migrates or administers the database of a domain application:
+each domain application brings its own database configuration and migrations.
+When a deployment actually shares one database, applications keep their own
+tables in their own schema or prefix them with the application namespace so
+names cannot collide, and no application shares tables or joins across another
+domain's tables.
 
 Three pieces live in Keycloak, not here:
 
