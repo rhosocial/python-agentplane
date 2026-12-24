@@ -202,10 +202,10 @@ class ConfigStore:
         """
         from rhosocial.activerecord.backend.options import ExecutionOptions
         from rhosocial.activerecord.backend.schema import StatementType
-        from rhosocial.activerecord.base.derivation import _TableDeriver
+        from rhosocial.activerecord.base.derivation import TableDeriver
 
         async with self._binding():
-            deriver = _TableDeriver(AsyncSystemSetting, self._backend.dialect)
+            deriver = TableDeriver(AsyncSystemSetting, self._backend.dialect)
             statements = deriver.create_statements(
                 prefer_inline=self._backend.dialect.supports_inline_index(),
                 if_not_exists=self._backend.dialect.supports_if_exists_table(),
