@@ -817,5 +817,8 @@
         "ghat.repos:write"
       ]
     }
-  ]
+  ],
+  "ssoSessionIdleTimeout": 604800,
+  "ssoSessionMaxLifespan": 2592000,
+  "offlineSessionIdleTimeout": 7776000
 }
