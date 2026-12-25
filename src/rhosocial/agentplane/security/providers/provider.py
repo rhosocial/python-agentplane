@@ -130,3 +130,24 @@ class IdentityProvider:
     async def evidence(self, principal: Any) -> None:
         """Refuse a sensitive action without recent enough authentication."""
         await self._evidence(principal)
+
+
+class LocalIdentityProvider(IdentityProvider):
+    """The standalone suite: a local session, local tokens, session-age evidence.
+
+    Assembled by the deployment from the application's own login surface and
+    the optional ``rhosocial.user`` identity; the framework owns the shape, not
+    the store.
+    """
+
+    mode = "local"
+
+
+class ConsoleIdentityProvider(IdentityProvider):
+    """The console suite: the shared Keycloak cookie, a JWKS verifier.
+
+    Assembled from the deployment's issuer/audience and browser cookie adapter;
+    the framework never calls the issuer on a request path.
+    """
+
+    mode = "agentplane"

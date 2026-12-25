@@ -3,6 +3,18 @@
 
 from __future__ import annotations
 
-from .provider import IdentityKey, IdentityProvider, identity_key
+from .provider import (
+    ConsoleIdentityProvider,
+    IdentityKey,
+    IdentityProvider,
+    LocalIdentityProvider,
+    identity_key,
+)
 
-__all__ = ["IdentityKey", "IdentityProvider", "identity_key"]
+__all__ = [
+    "ConsoleIdentityProvider",
+    "IdentityKey",
+    "IdentityProvider",
+    "LocalIdentityProvider",
+    "identity_key",
+]
