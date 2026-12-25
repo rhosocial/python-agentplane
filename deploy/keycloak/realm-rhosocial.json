@@ -15,7 +15,7 @@
   "waitIncrementSeconds": 60,
   "maxDeltaTimeSeconds": 43200,
   "failureFactor": 5,
-  "passwordPolicy": "length(12) and notUsername",
+  "passwordPolicy": "length(10) and notUsername",
   "otpPolicyType": "totp",
   "otpPolicyAlgorithm": "HmacSHA1",
   "otpPolicyDigits": 6,
