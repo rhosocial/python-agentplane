@@ -29,11 +29,11 @@ class ConsoleLocales:
     def policy(cls, settings: Any) -> LocalePolicy:
         """Packaged catalogues first, then any extra directories.
 
-        ``CONSOLE_LOCALES_EXTRA`` is a comma-separated list of directories in
-        the same shape as ``locales/``; a code found in both is overridden by
-        the extra one, so a deployment can correct a translation without a new
-        release. ``locale.json`` beside a catalogue names the language and may
-        declare it right-to-left.
+        ``<BRAND>_CONSOLE_LOCALES_EXTRA`` is a comma-separated list of
+        directories in the same shape as ``locales/``; a code found in both is
+        overridden by the extra one, so a deployment can correct a translation
+        without a new release. ``locale.json`` beside a catalogue names the
+        language and may declare it right-to-left.
         """
         extras = [
             part.strip()

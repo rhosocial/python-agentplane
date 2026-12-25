@@ -65,31 +65,40 @@ REST (bearer token; the same token the browser session carries):
 | `console.audit:read` | audit trail |
 | `console.admin:admin` | everything (the realm role `console-admin` does the same) |
 
-Configuration (`CONSOLE_*`):
+Configuration (`<BRAND>_CONSOLE_*`):
+
+Every variable is composed from one bootstrap value, `APP_BRAND` (default
+`RHOSOCIAL`), which the settings module reads once: a deployment running under
+`APP_BRAND=ACME` reads `ACME_CONSOLE_ACCESS_COOKIE`, and no code is patched.
+The names below are spelled under the default brand. The pre-brand form
+(`CONSOLE_*`) is still read for one release as an alias — the branded name
+wins, the old one is logged once — and disappears in the following release.
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `CONSOLE_ISSUER` | empty | Keycloak issuer; empty disables browser login |
-| `CONSOLE_AUDIENCE` | `console` | the audience this console's tokens carry |
-| `CONSOLE_LOGIN_URL` | empty | where an anonymous visitor signs in (user app `/auth/continue`) |
-| `CONSOLE_COOKIE` | `RHOSOCIAL_ACCESS` | the cookie the user app writes |
-| `CONSOLE_CSRF_COOKIE` | `csrf_token` | the double-submit cookie the user app writes and the console echoes |
-| `CONSOLE_ADMIN_SCOPE` | `console.admin:admin` | a scope that marks an administrator |
-| `CONSOLE_ADMIN_ROLE` | `console-admin` | a realm role that does the same |
-| `CONSOLE_APPS` | empty | comma-separated base URLs of applications |
-| `CONSOLE_APP_CACHE_SECONDS` | `60` | how long a pulled manifest is reused |
-| `CONSOLE_KEYCLOAK_CLIENT_ID` | empty | the admin service account; empty disables account administration |
-| `CONSOLE_KEYCLOAK_CLIENT_SECRET` | empty | its secret |
-| `CONSOLE_KEYCLOAK_REALM` | from the issuer | the realm whose accounts are administered |
-| `CONSOLE_KEYCLOAK_URL` | from the issuer | the Keycloak root |
-| `CONSOLE_AUDIT_FALLBACK` | empty | JSONL file for audit rows the database refuses |
-| `CONSOLE_MASTER_KEY` | empty | Fernet key(s) encrypting secrets in the settings table; the first encrypts, all decrypt (rotation) |
-| `CONSOLE_CONFIG_FILE` | empty | a JSON or TOML settings document read between the environment and the table |
-| `CONSOLE_LOCALE_MODE` | `auto` | `auto` negotiates the language, `fixed` serves one |
-| `CONSOLE_LOCALE` | `en` | the language a `fixed` deployment serves |
-| `CONSOLE_LOCALE_DEFAULT` | `en` | the fallback language in `auto` |
-| `CONSOLE_LOCALES_EXTRA` | empty | comma-separated extra catalogue directories (a `locale.json` beside one names the language and may declare RTL) |
-| `CONSOLE_DB_*` | `USER_DB_*` | the shared identity database |
+| `RHOSOCIAL_CONSOLE_ISSUER` | empty | Keycloak issuer; empty disables browser login |
+| `RHOSOCIAL_CONSOLE_AUDIENCE` | `console` | the audience this console's tokens carry |
+| `RHOSOCIAL_CONSOLE_LOGIN_URL` | empty | where an anonymous visitor signs in (user app `/auth/continue`) |
+| `RHOSOCIAL_CONSOLE_ACCESS_COOKIE` | `RHOSOCIAL_ACCESS` | the access cookie the user app writes (alias: `CONSOLE_COOKIE`) |
+| `RHOSOCIAL_CONSOLE_CSRF_COOKIE` | `csrf_token` | the double-submit cookie the user app writes and the console echoes |
+| `RHOSOCIAL_CONSOLE_ADMIN_SCOPE` | `console.admin:admin` | a scope that marks an administrator |
+| `RHOSOCIAL_CONSOLE_ADMIN_ROLE` | `console-admin` | a realm role that does the same |
+| `RHOSOCIAL_CONSOLE_APPS` | empty | comma-separated base URLs of applications |
+| `RHOSOCIAL_CONSOLE_CACHE_SECONDS` | `60` | how long a pulled manifest is reused (alias: `CONSOLE_APP_CACHE_SECONDS`) |
+| `RHOSOCIAL_CONSOLE_KC_ADMIN_CLIENT_ID` | empty | the admin service account; empty disables account administration (alias: `CONSOLE_KEYCLOAK_CLIENT_ID`) |
+| `RHOSOCIAL_CONSOLE_KC_ADMIN_CLIENT_SECRET` | empty | its secret (alias: `CONSOLE_KEYCLOAK_CLIENT_SECRET`) |
+| `RHOSOCIAL_CONSOLE_KC_REALM` | from the issuer | the realm whose accounts are administered (alias: `CONSOLE_KEYCLOAK_REALM`) |
+| `RHOSOCIAL_CONSOLE_KC_BASE_URL` | from the issuer | the Keycloak root (alias: `CONSOLE_KEYCLOAK_URL`) |
+| `RHOSOCIAL_CONSOLE_AUDIT_FALLBACK` | empty | JSONL file for audit rows the database refuses |
+| `RHOSOCIAL_CONSOLE_DIRECTORY_TOKEN` | empty | a static service token for the directory snapshot |
+| `RHOSOCIAL_CONSOLE_MASTER_KEY` | empty | Fernet key(s) encrypting secrets in the settings table; the first encrypts, all decrypt (rotation) |
+| `RHOSOCIAL_CONSOLE_CONFIG_FILE` | empty | a JSON or TOML settings document read between the environment and the table |
+| `RHOSOCIAL_CONSOLE_LOCALE_MODE` | `auto` | `auto` negotiates the language, `fixed` serves one |
+| `RHOSOCIAL_CONSOLE_LOCALE` | `en` | the language a `fixed` deployment serves |
+| `RHOSOCIAL_CONSOLE_LOCALE_DEFAULT` | `en` | the fallback language in `auto` |
+| `RHOSOCIAL_CONSOLE_LOCALES_EXTRA` | empty | comma-separated extra catalogue directories (a `locale.json` beside one names the language and may declare RTL) |
+| `RHOSOCIAL_CONSOLE_HOST` / `_PORT` | `127.0.0.1` / `8090` | where the console listens |
+| `RHOSOCIAL_CONSOLE_DB_*` | `RHOSOCIAL_USER_DB_*` | the shared identity database (the user app's names under the same brand, and then the built-in defaults) |
 
 ### System configuration table
 
@@ -102,7 +111,7 @@ Sources are layered, later ones winning:
 
 ```
 defaults  <  environment (bootstrap: database, bind address, TLS, master key)
-          <  CONSOLE_CONFIG_FILE (JSON or TOML, optional)
+          <  <BRAND>_CONSOLE_CONFIG_FILE (JSON or TOML, optional)
           <  system_settings (the operator's latest word)
 ```
 
@@ -118,7 +127,7 @@ its own without touching the pages.
 | `config list [--known] [--reveal] [--json]` | every stored setting (or every accepted key with its default) |
 | `config get KEY [KEY …] [--reveal] [--json]` | one or more settings; exit 1 if any is unset |
 | `config set KEY=VALUE [KEY=VALUE …]` | validate against `ConsoleSettings` and store (batch) |
-| `config secret KEY=VALUE [KEY=VALUE …]` | the same, encrypted with `CONSOLE_MASTER_KEY` |
+| `config secret KEY=VALUE [KEY=VALUE …]` | the same, encrypted with `RHOSOCIAL_CONSOLE_MASTER_KEY` |
 | `config unset KEY [KEY …]` | remove (a secret needs no key to be removed) |
 
 Values are read as JSON when they parse as such (`port=8091`, `apps=["…"]`),
@@ -126,6 +135,16 @@ otherwise as strings; each is coerced to the setting's declared type and an
 unknown key or a wrong type is refused before anything is written. Every write
 is recorded in `audit_log` (`setting.set` / `setting.unset`), and a stored
 secret is never printed unless `--reveal` is given.
+
+Keys are the settings field names, so a field renamed with the branding rule
+changes its key too: `cookie_name` is now `access_cookie` (environment
+`<BRAND>_CONSOLE_ACCESS_COOKIE`), and a row stored under the old key is ignored
+rather than applied.
+
+Keys are the settings field names, so a field renamed with the branding rule
+changes its key too: `cookie_name` is now `access_cookie` (environment
+`<BRAND>_CONSOLE_ACCESS_COOKIE`), and a row stored under the old key is ignored
+rather than applied.
 
 The identity schema is the identity application's: `rar-user init` creates it,
 and the console only reads it. Starting the console against an empty database
@@ -189,8 +208,9 @@ Three pieces live in Keycloak, not here:
 
 1. the user app's client needs an **audience mapper** for `console` (its access
    token is what this service verifies);
-2. an administrator needs the realm role named by `CONSOLE_ADMIN_ROLE` (or a
-   token carrying `CONSOLE_ADMIN_SCOPE`);
+2. an administrator needs the realm role named by
+   `RHOSOCIAL_CONSOLE_ADMIN_ROLE` (or a token carrying
+   `RHOSOCIAL_CONSOLE_ADMIN_SCOPE`);
 3. the console's service account needs `manage-users`, `view-users`,
    `query-users`, `view-realm` and `query-groups` from `realm-management`, **and
    the `kc-admin-api` client scope**. Keycloak 26.8 answers `401` on every admin

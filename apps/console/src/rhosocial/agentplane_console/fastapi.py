@@ -125,7 +125,7 @@ class FastApiConsole:
         scheme, _, value = header.partition(" ")
         if scheme.lower() == "bearer" and value.strip():
             return value.strip()
-        return str(request.cookies.get(self.settings.cookie_name) or "")
+        return str(request.cookies.get(self.settings.access_cookie) or "")
 
     def _session_resolver(self) -> Any:
         """The production resolver: verify the user app's cookie locally."""
@@ -146,7 +146,7 @@ class FastApiConsole:
                     audience=self.settings.audience,
                 )
             ),
-            cookie_name=self.settings.cookie_name,
+            cookie_name=self.settings.access_cookie,
         )
 
     def require(self, request: Any, permission: str) -> Any:

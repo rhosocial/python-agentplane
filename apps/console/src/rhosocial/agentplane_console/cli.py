@@ -160,12 +160,17 @@ class ConsoleCommand:
 
     async def doctor(self, settings: ConsoleSettings) -> int:
         """Report every dependency; a failure is a line, not an exception."""
+        names = ConsoleSettings.environment_names()
         failures = 0
         if settings.issuer and settings.audience:
             self.report("ok", "issuer", settings.issuer)
         else:
             failures += 1
-            self.report("fail", "issuer", "CONSOLE_ISSUER / CONSOLE_AUDIENCE are not set")
+            self.report(
+                "fail",
+                "issuer",
+                f"{names.name('ISSUER')} / {names.name('AUDIENCE')} are not set",
+            )
         self.report(
             "ok" if settings.login_url else "warn",
             "login url",
@@ -174,7 +179,11 @@ class ConsoleCommand:
         if settings.apps:
             self.report("ok", "apps", ", ".join(settings.apps))
         else:
-            self.report("warn", "apps", "no application is configured (CONSOLE_APPS)")
+            self.report(
+                "warn",
+                "apps",
+                f"no application is configured ({names.name('APPS')})",
+            )
 
         backend = None
         try:

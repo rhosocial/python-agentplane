@@ -5,18 +5,148 @@
 One frozen value object; every default is the small deployment (one database,
 one issuer, one administrator role). Reading the environment happens once, at
 assembly time, so a page never branches on a missing variable.
+
+Names are owned by the platform (rule 5 of the deployment configuration
+policy): one bootstrap value, ``APP_BRAND`` (default ``RHOSOCIAL``), is read
+once here and every other name is composed ``<BRAND>_CONSOLE_<FIELD>`` from
+it. A deployment running under ``ACME`` therefore reads
+``ACME_CONSOLE_ACCESS_COOKIE`` without patching code. Names that shipped
+before branding are still accepted for one release as an alias: the branded
+name wins, the old one is read once and logged.
 """
 
 from __future__ import annotations
 
 import dataclasses
+import logging
 import os
+from collections.abc import Mapping
 from dataclasses import dataclass
+from typing import ClassVar
+
+
+class Environment:
+    """Typed reads from one mapping of environment values.
+
+    Every read takes the settings field name (``ACCESS_COOKIE``) and composes
+    the real variable from it: ``<BRAND>_CONSOLE_<FIELD>``, where the brand is
+    read from the one bootstrap variable ``APP_BRAND`` (default
+    ``RHOSOCIAL``). The field name is therefore never a literal environment
+    name, which is what keeps a deployment's brand out of the code.
+
+    Names that predate branding remain readable for one release, including the
+    branded spelling of a field that has since been renamed. The branded value
+    wins; an old name is read once, logged, and goes away in the following
+    release.
+    """
+
+    #: The application segment every name in this module carries.
+    APP_SEGMENT: ClassVar[str] = "CONSOLE"
+
+    #: The bootstrap variable naming the deployment's brand.
+    BRAND_VARIABLE: ClassVar[str] = "APP_BRAND"
+
+    #: The brand a deployment gets when it says nothing.
+    DEFAULT_BRAND: ClassVar[str] = "RHOSOCIAL"
+
+    #: Fields that shipped under another name; both of its spellings are aliases.
+    PREVIOUS_FIELDS: ClassVar[Mapping[str, str]] = {
+        "ACCESS_COOKIE": "COOKIE",
+        "CACHE_SECONDS": "APP_CACHE_SECONDS",
+        "KC_ADMIN_CLIENT_ID": "KEYCLOAK_CLIENT_ID",
+        "KC_ADMIN_CLIENT_SECRET": "KEYCLOAK_CLIENT_SECRET",
+        "KC_REALM": "KEYCLOAK_REALM",
+        "KC_BASE_URL": "KEYCLOAK_URL",
+    }
+
+    def __init__(
+        self,
+        values: Mapping[str, str],
+        *,
+        brand: str = "",
+        segment: str = "",
+    ) -> None:
+        self._values = values
+        self._brand = brand.strip().upper() or self.brand_of(values)
+        self._segment = segment.strip().upper() or self.APP_SEGMENT
+        self._logged: set[str] = set()
+
+    @classmethod
+    def bootstrapped(cls, values: Mapping[str, str] | None = None) -> Environment:
+        """The deployment's environment: *values*, or the process environment."""
+        return cls(os.environ if values is None else values)
+
+    @classmethod
+    def brand_of(cls, values: Mapping[str, str]) -> str:
+        """The deployment's brand, read once from ``APP_BRAND``."""
+        return (values.get(cls.BRAND_VARIABLE) or "").strip().upper() or cls.DEFAULT_BRAND
+
+    @property
+    def brand(self) -> str:
+        """The brand every name in this environment carries."""
+        return self._brand
+
+    def for_app(self, segment: str) -> Environment:
+        """A sibling application's names under the same brand."""
+        return Environment(self._values, brand=self._brand, segment=segment)
+
+    def name(self, field: str) -> str:
+        """The branded name of one settings field, e.g. ``ACME_CONSOLE_PORT``."""
+        return f"{self._brand}_{self._segment}_{field}"
+
+    def aliases(self, field: str) -> tuple[str, ...]:
+        """Every name this field shipped under before branding."""
+        previous = self.PREVIOUS_FIELDS.get(field, field)
+        names = [f"{self._segment}_{previous}"]
+        if previous != field:
+            # A renamed field was also seen in the branded form the deploy
+            # tool produced for the old name; that spelling is an alias too.
+            names.append(f"{self._brand}_{self._segment}_{previous}")
+        return tuple(names)
+
+    def raw(self, field: str) -> str | None:
+        """The value under the branded name, else the first pre-brand alias."""
+        value = self._values.get(self.name(field))
+        if value is not None:
+            return value
+        for alias in self.aliases(field):
+            value = self._values.get(alias)
+            if value is None:
+                continue
+            if alias not in self._logged:
+                self._logged.add(alias)
+                logging.getLogger(__name__).warning(
+                    "%s is the pre-brand name of %s; read for one release, "
+                    "rename it in the deployment",
+                    alias,
+                    self.name(field),
+                )
+            return value
+        return None
+
+    def text(self, field: str, default: str = "") -> str:
+        """The raw value, because a password may legitimately contain spaces."""
+        raw = self.raw(field)
+        return default if raw is None or raw == "" else raw
+
+    def optional(self, field: str) -> str | None:
+        """A stripped value, or ``None`` when it is unset or blank."""
+        return (self.raw(field) or "").strip() or None
+
+    def integer(self, field: str, default: int) -> int:
+        """An integer value, validated once at assembly time."""
+        raw = self.optional(field)
+        if raw is None:
+            return default
+        try:
+            return int(raw)
+        except ValueError as exc:
+            raise ValueError(f"{self.name(field)}={raw!r} is not an integer") from exc
 
 
 @dataclass(frozen=True)
 class ConsoleSettings:
-    """The console's configuration, as read from ``CONSOLE_*``."""
+    """The console's configuration, as read from ``<BRAND>_CONSOLE_*``."""
 
     #: Keycloak issuer; empty means "no browser login is configured".
     issuer: str = ""
@@ -24,8 +154,10 @@ class ConsoleSettings:
     audience: str = "console"
     #: Where an anonymous visitor is sent to sign in (the user app's continue).
     login_url: str = ""
-    #: The cookie the user app writes the access token into.
-    cookie_name: str = "RHOSOCIAL_ACCESS"
+    #: The cookie the user app writes the access token into. The console shares
+    #: the browser with the identity application, so the name is the
+    #: deployment's value (``<BRAND>_CONSOLE_ACCESS_COOKIE``).
+    access_cookie: str = "RHOSOCIAL_ACCESS"
     #: The double-submit CSRF cookie. The console reads the token the identity
     #: application put there and sets it back on its own pages, so the name is
     #: the deployment's value, matching the user app's ``USER_CSRF_COOKIE``.
@@ -82,39 +214,48 @@ class ConsoleSettings:
     db_schema: str = "public"
 
     @classmethod
-    def from_env(cls) -> ConsoleSettings:
-        """Read ``CONSOLE_*``; the database falls back to ``USER_DB_*``."""
+    def environment_names(cls, environ: Mapping[str, str] | None = None) -> Environment:
+        """The names this deployment's brand gives the console's fields."""
+        return Environment.bootstrapped(environ)
+
+    @classmethod
+    def from_env(cls, environ: Mapping[str, str] | None = None) -> ConsoleSettings:
+        """Read ``<BRAND>_CONSOLE_*``; the database falls back to ``<BRAND>_USER_DB_*``."""
+        env = cls.environment_names(environ)
+        user = env.for_app("USER")
         return cls(
-            issuer=os.getenv("CONSOLE_ISSUER", ""),
-            audience=os.getenv("CONSOLE_AUDIENCE", "console"),
-            login_url=os.getenv("CONSOLE_LOGIN_URL", ""),
-            cookie_name=os.getenv("CONSOLE_COOKIE", "RHOSOCIAL_ACCESS"),
-            csrf_cookie=os.getenv("CONSOLE_CSRF_COOKIE", "csrf_token"),
-            admin_scope=os.getenv("CONSOLE_ADMIN_SCOPE", "console.admin:admin"),
-            admin_role=os.getenv("CONSOLE_ADMIN_ROLE", "console-admin"),
-            apps=cls._urls(os.getenv("CONSOLE_APPS", "")),
-            kc_admin_client_id=os.getenv("CONSOLE_KEYCLOAK_CLIENT_ID", ""),
-            kc_admin_client_secret=os.getenv("CONSOLE_KEYCLOAK_CLIENT_SECRET", ""),
-            kc_realm=os.getenv("CONSOLE_KEYCLOAK_REALM", ""),
-            kc_base_url=os.getenv("CONSOLE_KEYCLOAK_URL", ""),
-            audit_fallback=os.getenv("CONSOLE_AUDIT_FALLBACK", ""),
-            directory_token=os.getenv("CONSOLE_DIRECTORY_TOKEN", ""),
-            master_key=os.getenv("CONSOLE_MASTER_KEY", ""),
-            cache_seconds=int(os.getenv("CONSOLE_APP_CACHE_SECONDS", "60")),
-            config_file=os.getenv("CONSOLE_CONFIG_FILE", ""),
-            locale_mode=os.getenv("CONSOLE_LOCALE_MODE", "auto"),
-            locale=os.getenv("CONSOLE_LOCALE", "en"),
-            locale_default=os.getenv("CONSOLE_LOCALE_DEFAULT", "en"),
-            locales_extra=os.getenv("CONSOLE_LOCALES_EXTRA", ""),
-            host=os.getenv("CONSOLE_HOST", "127.0.0.1"),
-            port=int(os.getenv("CONSOLE_PORT", "8090")),
-            db_host=os.getenv("CONSOLE_DB_HOST", os.getenv("USER_DB_HOST", "localhost")),
-            db_port=int(os.getenv("CONSOLE_DB_PORT", os.getenv("USER_DB_PORT", "5432"))),
-            db_user=os.getenv("CONSOLE_DB_USER", os.getenv("USER_DB_USER", "root")),
-            db_password=os.getenv("CONSOLE_DB_PASSWORD", os.getenv("USER_DB_PASSWORD", "")),
-            db_name=os.getenv("CONSOLE_DB_NAME", os.getenv("USER_DB_NAME", "user_dev")),
-            db_sslmode=os.getenv("CONSOLE_DB_SSLMODE", os.getenv("USER_DB_SSLMODE", "prefer")),
-            db_schema=os.getenv("CONSOLE_DB_SCHEMA", os.getenv("USER_DB_SCHEMA", "public")),
+            issuer=env.text("ISSUER"),
+            audience=env.text("AUDIENCE", "console"),
+            login_url=env.text("LOGIN_URL"),
+            access_cookie=env.text("ACCESS_COOKIE", "RHOSOCIAL_ACCESS"),
+            csrf_cookie=env.text("CSRF_COOKIE", "csrf_token"),
+            admin_scope=env.text("ADMIN_SCOPE", "console.admin:admin"),
+            admin_role=env.text("ADMIN_ROLE", "console-admin"),
+            apps=cls._urls(env.text("APPS")),
+            kc_admin_client_id=env.text("KC_ADMIN_CLIENT_ID"),
+            kc_admin_client_secret=env.text("KC_ADMIN_CLIENT_SECRET"),
+            kc_realm=env.text("KC_REALM"),
+            kc_base_url=env.text("KC_BASE_URL"),
+            audit_fallback=env.text("AUDIT_FALLBACK"),
+            directory_token=env.text("DIRECTORY_TOKEN"),
+            master_key=env.text("MASTER_KEY"),
+            cache_seconds=env.integer("CACHE_SECONDS", 60),
+            config_file=env.text("CONFIG_FILE"),
+            locale_mode=env.text("LOCALE_MODE", "auto"),
+            locale=env.text("LOCALE", "en"),
+            locale_default=env.text("LOCALE_DEFAULT", "en"),
+            locales_extra=env.text("LOCALES_EXTRA"),
+            host=env.text("HOST", "127.0.0.1"),
+            port=env.integer("PORT", 8090),
+            # The identity database is the user app's; when the console names
+            # none of its own, it reads the user app's names under this brand.
+            db_host=env.optional("DB_HOST") or user.text("DB_HOST", "localhost"),
+            db_port=int(env.optional("DB_PORT") or user.text("DB_PORT", "5432")),
+            db_user=env.optional("DB_USER") or user.text("DB_USER", "root"),
+            db_password=env.text("DB_PASSWORD") or user.text("DB_PASSWORD"),
+            db_name=env.optional("DB_NAME") or user.text("DB_NAME", "user_dev"),
+            db_sslmode=env.optional("DB_SSLMODE") or user.text("DB_SSLMODE", "prefer"),
+            db_schema=env.optional("DB_SCHEMA") or user.text("DB_SCHEMA", "public"),
         )
 
     @classmethod
@@ -125,7 +266,7 @@ class ConsoleSettings:
         environment starts the process (it names the database), the file is the
         deployment's description, and the table is the operator's latest word
         (applied by :meth:`ConfigStore.overridden` once the database is open).
-        Without ``CONSOLE_CONFIG_FILE`` this is exactly :meth:`from_env`.
+        Without a configured settings document this is exactly :meth:`from_env`.
         """
         from rhosocial.agentplane.core.settings import FileSettings
 

@@ -28,7 +28,6 @@ from __future__ import annotations
 
 import asyncio
 import json
-import os
 from collections.abc import AsyncIterator, Iterable, Mapping
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, replace
@@ -119,12 +118,14 @@ class ConfigEntry:
 class SecretCodec:
     """Encrypt and decrypt stored secrets with the deployment's master keys.
 
-    ``CONSOLE_MASTER_KEY`` holds one or more comma-separated Fernet keys. The
-    first key encrypts; every key can decrypt, so rotation is: prepend a new
-    key, re-encrypt, then drop the old one.
+    The master key field holds one or more comma-separated Fernet keys (its
+    environment name is ``<BRAND>_CONSOLE_MASTER_KEY``). The first key encrypts;
+    every key can decrypt, so rotation is: prepend a new key, re-encrypt, then
+    drop the old one.
     """
 
-    ENV = "CONSOLE_MASTER_KEY"
+    #: The settings field whose value is the key material.
+    FIELD = "MASTER_KEY"
 
     def __init__(self, keys: Iterable[str]) -> None:
         material = [key.strip().encode("ascii") for key in keys if key.strip()]
@@ -133,9 +134,14 @@ class SecretCodec:
         self._fernet = MultiFernet([Fernet(key) for key in material])
 
     @classmethod
+    def environment_name(cls) -> str:
+        """The branded name of the master key, e.g. ``ACME_CONSOLE_MASTER_KEY``."""
+        return ConsoleSettings.environment_names().name(cls.FIELD)
+
+    @classmethod
     def from_environment(cls, raw: str | None = None) -> SecretCodec | None:
         """The codec the deployment configured, or ``None`` when it configured none."""
-        value = raw if raw is not None else os.environ.get(cls.ENV, "")
+        value = raw if raw is not None else ConsoleSettings.environment_names().text(cls.FIELD, "")
         keys = [part for part in value.split(",") if part.strip()]
         return cls(keys) if keys else None
 
@@ -257,7 +263,9 @@ class ConfigStore:
         if hidden:
             self.validate(hidden)
         if hidden and self._codec is None:
-            raise SecretUnavailableError("storing a secret needs CONSOLE_MASTER_KEY (a Fernet key)")
+            raise SecretUnavailableError(
+                "storing a secret needs " f"{SecretCodec.environment_name()} (a Fernet key)"
+            )
         async with self._binding():
             changed = 0
             for key, value in plain.items():
@@ -336,7 +344,8 @@ class ConfigStore:
         if row.secret is not None:
             if self._codec is None:
                 raise SecretUnavailableError(
-                    f"{row.key} is a stored secret; set CONSOLE_MASTER_KEY to read it"
+                    f"{row.key} is a stored secret; set "
+                    f"{SecretCodec.environment_name()} to read it"
                 )
             value: Any = self._codec.decrypt(row.secret)
             if row.key in self.known():
