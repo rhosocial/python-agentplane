@@ -36,7 +36,7 @@ Shell 契约 + 安全核 + 模块协议 + 守护测试**。模式中的 M 的实
 | ASGI/WSGI 服务器、事件循环、进程管理 | 交给 FastAPI/Flask + uvicorn/gunicorn | 部署关注点，与业务契约无关 |
 | 路由 / DI / OpenAPI / 模板 | 交给各 Web 框架 | 端内机制；强行统一会变成同时兼容 ASGI/WSGI 的伪抽象 |
 | 请求参数校验 | 可选：`Input` 契约 + `[pydantic]` extra | 是否校验、怎么校验由应用决定；core 零第三方依赖，Pydantic 的 JSON Schema 顺带供 MCP / CLI 生成 |
-| 身份与 scope 语义（JWT/JWKS、scope、委托确认链接） | 框架核，协议无关 | 四端共用一套身份语义；若写成 FastAPI dependency，MCP/CLI/Flask 端就得各写一遍 |
+| 身份与 scope 语义（JWT/JWKS、scope、IdentityProvider 两套、HITL 任务交接） | 框架核，协议无关 | 四端共用一套身份语义；若写成 FastAPI dependency，MCP/CLI/Flask 端就得各写一遍 |
 | 第三方回调的第二凭证方案（webhook HMAC 等） | 框架核，从 tracker 收割 | 回调没有用户 JWT，但须与 Bearer 共享同一身份/scope 语义 |
 | 用例编排（Controller） | 框架骨架 | FastAPI 的编排绑在 HTTP 上；抬出来才能被四端复用。C 只碰模式层 M，不管 Service 私有 M |
 | 有界结果信封（View） | 框架骨架（`views.py`） | "有界检索"是 family 内核；只有 V 统一，四端渲染才一致 |
@@ -163,9 +163,10 @@ Controller **可以很薄**——webhook C 就是上述几步，这正是预期�
    的本地验证是框架职责。`core/security` 放协议无关的纯验证函数 + 凭证提取接口；
    框架 Service 负责 JWKS 拉取、缓存、刷新（私有 M = 缓存），App 注入 issuer/aud 配置。
    这是四端共享身份语义的前提。
-2. **DelegatedActionLinkService**：原则 5 已定它是框架特性而非应用私货；天然有状态
-   （短 TTL、jti 单次兑换、purpose 绑定、兑换后校验 TOTP/WebAuthn），私有 M = jti
-   存储 + 过期时间。App 实例化并注入后端配置，C 调其原语。
+2. **UserTaskService**：原则 5 已定 HITL 任务交接是框架特性而非应用私货；天然有状态
+   （短 TTL、`pending` 唯一键、单次完成的比较并交换、`observed` 的后置事实核对、事件表），
+   私有 M = 任务行 + 任务事件。App 实例化并注入后端配置，C 调其原语；任务的**页面**与目标
+   归属仍归应用（见"任务页"）。
 
 **待收割确认（候选，不进 v0 首发）**：CacheService（有界缓存 + TTL + freshness）、
 AuditService（审计写入 + 按 scope 查）、BoundedRetrievalService（cursor / 截断状态）、
@@ -206,8 +207,8 @@ standalone Action 类 / `actions()` 映射）。这些印证了我们的设计�
    其余功能由应用按需写类，框架不拟清单。Feature 类强制 sync/async 成对、方法同名；
    **Config 类共享**（纯数据，不分轨）。需持久化的 Feature（如 access 的 JWKS 缓存 +
    限速计数器）声明**命名后端**，走 App 配置与 contextvars 隔离（见"后端与连接池"）。
-3. **端点命名与反查**：`register_*` 原语给 Action 起名，`DelegatedActionLinkService` 按名字
-   生成确认链接，避免硬编码路径；URL 生成仍归 adapter。
+3. **端点命名与反查**：`register_*` 原语给 Action 起名，任务行按 action id 引用动作并生成
+   任务页 URL（`/admin/tasks/{uuid}`），避免硬编码路径；URL 生成仍归 adapter。
 
 **印证，不改设计**：Yii2 配置式 `components` + DI 分离，正是"命名后端 + App 配置注入"
 的先例；三家通用 CRUD 基类（Django generic CBV / Laravel resource / Yii
@@ -260,9 +261,10 @@ app。REST 内部按职责再分（用户调用 / 第三方回调）同理，各
    部署，取代已封存的 python-authserver 自研计划，决议见 plan
    `idp-adoption-keycloak.md`）；agentplane 属资源服务器框架，本地验证(JWKS)、
    请求路径不回源发行者、`aud` 逐字相等的接轴纪律不变。
-5. **结构性约束先行于功能**：MCP 通道 schema 无凭据/敏感级数据字段；委托确认链接
-   （Delegated Action Link：短 TTL + jti 单次兑换 + purpose 绑定 + 兑换后校验
-   TOTP/WebAuthn）是框架特性，不是应用私货。
+5. **结构性约束先行于功能**：MCP 通道 schema 无凭据/敏感级数据字段；**HITL 任务交接
+   （User Task：一个动作 + 只读目标 + Agent 事由 + 期限 + 主体，完成读行）是框架特性**，
+   不是应用私货；一次性/限时**能力授权**链接仅用于跨人代办（A 授权 B 在窗口内替自己执行），
+   本家族没有这种关系，**不实现**。
 6. **扩展点是模块**：`StorageModule` / `ProviderModule` / `FrontendModule` 由
    应用注册，框架不写死任何域实现。
 7. **守护测试随框架分发**：模式的硬规则（禁 UoW：指 C 与模式层 M 之间不得再插入
@@ -271,6 +273,50 @@ app。REST 内部按职责再分（用户调用 / 第三方回调）同理，各
    **X / AsyncX 成对且方法名一致**；**Controller / Action / Feature 无可变实例状态**；
    **Action 签名统一为 `(ctx: ActionContext) -> V`**）做成 conftest 基元，应用项目
    发引入即自动受约束。
+
+### 身份 Provider 与 HITL 任务交接（2026-12-26 定稿）
+
+**Agent 提交任务，不提交能力。** 敏感动作由 Agent 建一条任务（User Task，BPMN 语义），
+人用自己的会话在应用自己的源上执行，走与其它入口完全相同的 Action、scope 与审计。任务只
+描述"一个动作 + 一个只读目标 + Agent 的限长事由（界面标注未核实）+ 期限 + 主体"，本身
+不携带凭据、不授予权限。完成是**类型化读取**：`completed`（`source` = `executed` /
+`observed`，`outcome.status` = `succeeded` / `failed`）、`declined`、`expired`；失败不是
+独立状态；`observed` 表示后置事实已成立（别处做完了），结束等待而不是等到超时。
+
+**身份是框架能力：两套"全套"都在框架包里，都是库类。**
+
+| 套 | 内容 | 谁用 |
+|---|---|---|
+| `ConsoleIdentityProvider` | Keycloak JWT、本地 JWKS 验签、共享会话 cookie、`auth_time` / `acr` 证据、issuer / audience / JWKS 配置类、会话与错误码映射 | console 与领域应用 import 同一份 |
+| `LocalIdentityProvider` | 签名会话、`local_tokens` 验签、`session_epoch` / 状态重读、会话年龄与重输密码证据；委托 `rhosocial.user` | 同上 |
+
+两套**都不 import `rhosocial.agentplane_console`**；console（`agentplane-console`）只是
+消费者与参考宿主，在真实部署里验收。应用只注入**四个点**：目录映射
+（`(issuer, subject)` → 本应用用户行）、scope 表、证据阈值、动作绑定；需要时整体注入
+自定义 provider。控制器与页面不得出现 `if mode == ...`，也不得猜证据来源——只问 provider。
+
+**依赖方向只朝上**：
+
+```
+rhosocial.user（库；不 import agentplane、不 import 任何领域应用）
+        ↑ 可选 extra: agentplane[local-identity]
+python-agentplane（框架库 + console 应用）
+        ↑
+领域应用（tracker / schedule / contact / bankcard）
+```
+
+`user_app → agentplane[web]` 是"应用用框架"，方向正常。领域应用依赖 agentplane，
+**不自行声明 `rhosocial-user`**；本仓 core 保持零依赖，`rhosocial.user` 只在
+`local-identity` extra 里（动态 import，缺包时给明确错误）。
+
+**请求路径不回源**：授权留在应用（绑定表 + scope 表 + 目标归属），console 若要权威表达
+角色 / 组只走目录投影，不走请求路径 RPC；任何请求路径都不得调用 console 或发行者，token
+与会话判定全在本地。
+
+应用只写五件事：四个注入点、动作（`Action` + 类型化 `Input` 模型）、任务白名单与目标字段、
+文案（六语言）、必要时覆盖页面；任务对象与 store、任务页与收件箱、wait / status、CSRF、
+step-up 挂载、错误码与 JSON 契约、基础模板、静态渲染与守卫测试**随框架分发**，纪律由测试
+强制而不是靠约定。
 
 ## 吸收计划（python-mcpserver）
 
@@ -283,8 +329,9 @@ mcpserver 冻结最后 1.0 版本、只收 bugfix、置顶弃用指引。
 平台唯一授权服务器为 **Keycloak**（本地 Docker 部署；自研 python-authserver
 已封存）。claims 契约（realm/aud/scope 命名/算法钉定/2FA 默认）见 plan
 `idp-adoption-keycloak.md` §3 —— 它先于框架代码存在，是 `security/` 的输入。
-`FixedTokenIdentity`（v0）与将来 `KeycloakIdentity` 同实现一个
-`IdentityProvider` 接口，切换不触碰四端。
+同一 `IdentityProvider` 接口按部署取一套实现（`ConsoleIdentityProvider` /
+`LocalIdentityProvider`，见"身份 Provider 与 HITL 任务交接"）；v0 先用
+`FixedTokenIdentity` 顶上，切换不触碰四端。
 
 MCP 内核用**官方 `mcp` SDK v2 的 `MCPServer`**（`mcp.server.mcpserver`），
 不用独立 FastMCP 4：后者要求 Python 3.11+，且其 server extra 引入第二套
@@ -312,34 +359,37 @@ JOSE（`joserfc`）。JWKS 校验用 **PyJWT + `pyjwt[crypto]`**；异步轨走
    随框架分发。
 5. 本地测试只涉当前改动，单次 ≤180 秒；全量交给远程 CI
 
-## 委托确认页：单页提交、终态幂等
+## 任务页：单页提交、终态幂等
 
-一次委托链接的确认从打开到结果都在**同一个页面内**完成，提交后不再导航到一次性的
-POST URL：链接在首次 POST 时已经被兑换，再跳转/刷新会让浏览器重新打开一个已消费的
-地址，把"其实已经成功"显示成"链接已过期"。
+一个任务从打开到结果都在**同一个页面内**完成，提交后不再导航到一次性的 POST URL：
+任务在首次提交时已进入终态，再跳转/刷新会让浏览器重新打开一个已结束的地址，把"其实
+已经完成"显示成"任务已过期"。
 
-- **内容协商**：`POST /auth/delegated/{token}`（以及 `/execute`）与
-  `GET .../result` 在 `Accept: application/json` 或
+- **一页一动作、目标只读**：目标（仓库、凭据 alias）来自任务行，页面只展示、不接收；
+  表单只取该 Action 输入模型里需要用户填的字段，外加拒绝按钮。框架模板固定"事由横幅 +
+  目标只读 + 拒绝 + 终态"的结构，应用只能换文案；`action_id` 必须在 task-enabled 白名单内。
+- **内容协商**：任务页的提交在 `Accept: application/json` 或
   `X-Requested-With: XMLHttpRequest` 时返回 JSON，否则保持 HTML（无 JS 回退）。
-  两轨（`AsyncDelegatedPages` / `DelegatedPages`）与 FastAPI / Flask 两个适配器
-  共用 `shell/web/delegated_json.py` 的同一份契约，流程只写一份。
-- **JSON 契约**：`state`（approved / denied / completed / failed / expired /
-  invalid）、`decision`、`error_code`、`error_message`、`purpose`、`redirect`
-  （仅 step-up 时给 URL）、`csrf_token`（仅在服务端轮换时）、`note`（无 payload
-  时的解释），执行有返回值时再加 `result`。状态码：403（CSRF / step-up）、409
-  （尚未批准就执行）、410（链接无效）；**已消费的链接不是 410**，而是 200 加当前
-  终态。
-- **终态幂等**：重复 POST 不重新决定、不重复执行，它读取当前状态。批准过但执行
-  未完成的重复提交只走受执行次数与参数摘要约束的执行步骤（`StateConflict` 也会
-  折叠成当前状态，而不是一个用户无法处理的错误）。
-- **payload 仍一次性**：`/result` 的 payload 由 store 只发放一次；第二次读取回答
-  状态与 `note`，不是 410。
-- **唯一跳转**：页面脚本只在收到 `redirect`（step-up）时
+  两轨（`AsyncTaskPages` / `TaskPages`）与 FastAPI / Flask 两个适配器共用同一份契约，
+  流程只写一份。
+- **JSON 契约**：`state`（pending / completed / declined / expired / invalid）、`source`
+  （executed / observed）、`outcome`（status = succeeded | failed，加 error_code /
+  message）、`error_code`、`error_message`、`redirect`（仅 step-up 时给 URL）、
+  `csrf_token`（仅在服务端轮换时）、`note`。状态码：403（CSRF / 证据不足）、409
+  （提交与当前状态冲突，折叠成当前状态）、410（任务不存在或 uuid 无效）；**已结束的
+  任务不是 410**，而是 200 加当前终态。
+- **终态幂等**：重复提交不重新决定、不重复执行，它读取当前状态（条件更新 CAS，
+  `StateConflict` 也折叠成当前状态，而不是一个用户无法处理的错误）。`declined` /
+  `expired` 不因重复提交回到 `pending`。
+- **不发放凭据**：完成任务没有一次性 payload；读到的就是 `source` 与 `outcome`，
+  重复读取回答同一份状态。
+- **唯一跳转**：页面脚本只在收到 `redirect`（证据不足 → step-up）时
   `window.location.assign`，其余结果原地显示。`ReauthenticationRequired` 对 HTML
-  仍是 303，对 JSON 是 403 + `redirect`。
-- **不变量不变**：一次性、subject 绑定、CSRF、参数摘要、执行次数与审计仍在 store
-  与 Surface 层；AJAX 只改变答案的媒体类型，模板里的 `<noscript>` 说明无 JS 时
-  表单仍按原方式提交。
+  仍是 303，对 JSON 是 403 + `redirect`；standalone 的重输密码表单留在原地。
+- **不变量不变**：主体只从会话推导、动作走同一 scope 表、CSRF 双提交、审计行
+  （actor / intent / action / target / outcome / source）仍在 store 与 Surface 层；
+  AJAX 只改变答案的媒体类型，模板里的 `<noscript>` 说明无 JS 时表单仍按原方式提交。
+  六种语言与 RTL 不变。
 
 ## 目录结构（规划，抽取期定稿）
 
@@ -347,7 +397,9 @@ POST URL：链接在首次 POST 时已经被兑换，再跳转/刷新会让浏�
 src/rhosocial/agentplane/
 ├── shell/           # 四端 Shell：mcp / rest / web / cli 的 App 基类与装配
 ├── core/            # 组合根模板、settings、生命周期（init/upgrade）、探针规范
-├── security/        # 认证授权核：JWT/JWKS 验证、scope 策略、委托确认链接
+├── security/        # 认证授权核：JWT/JWKS 验证、scope 策略
+├── identity/        # IdentityProvider 接口与 Console / Local 两套全套（库类）
+├── tasks/           # UserTask 契约、store、任务页、收件箱、wait / status
 ├── modules/         # 扩展点协议：StorageModule / ProviderModule / FrontendModule
 ├── views.py         # 协议无关返回数据的公共助手（V 层工具）
 └── guard/           # 架构守护测试基元（conftest 可引入）
@@ -426,8 +478,8 @@ class AsyncRunsController(AsyncController):  # 异步轨：FastAPI / HTTP MCP
 
 - **Action 唯一形态**：独立 `Action` / `AsyncAction` 对象，签名 `run(ctx) -> V`。
   `ActionSpec` 是唯一声明来源；一个 Controller 聚合同一业务域的 ActionSpec，四端从
-  清单生成 REST 路由 / MCP tool / CLI 子命令。action id 供
-  `DelegatedActionLinkService` 按名生成链接。**取消 `action_xxx()` 方法约定**。
+  清单生成 REST 路由 / MCP tool / CLI 子命令。action id 供任务行按名引用动作并生成
+  任务页 URL。**取消 `action_xxx()` 方法约定**。
 - `Application` / `AsyncApplication` 成对；`MountedAction` / `AsyncMountedAction`
   绑定 `(spec, surface)`，不做混轨。Feature 采用 `wrap` + `observe`，`observe`
   在结果或异常之后收到 `Outcome`。
