@@ -615,8 +615,18 @@
       "protocolMappers": []
     },
     {
-      "name": "ghat.delegated:read",
-      "description": "github-actions-tracker: observe a delegated link's public state",
+      "name": "ghat.tasks:write",
+      "description": "github-actions-tracker: ask a person to perform one task",
+      "protocol": "openid-connect",
+      "attributes": {
+        "include.in.token.scope": "true",
+        "display.on.consent.screen": "false"
+      },
+      "protocolMappers": []
+    },
+    {
+      "name": "ghat.tasks:read",
+      "description": "github-actions-tracker: read one task's state",
       "protocol": "openid-connect",
       "attributes": {
         "include.in.token.scope": "true",
@@ -660,7 +670,8 @@
     "ghat.admin:admin",
     "ghat.credentials:write",
     "ghat.repos:write",
-    "ghat.delegated:read",
+    "ghat.tasks:write",
+    "ghat.tasks:read",
     "ghat.webhooks:deliver"
   ],
   "clients": [
@@ -804,7 +815,8 @@
         "ghat.logs:read",
         "ghat.webhooks:deliver",
         "user.roles:write",
-        "ghat.delegated:read",
+        "ghat.tasks:write",
+        "ghat.tasks:read",
         "user.audits:read",
         "user.permissions:read",
         "user.users:read",
