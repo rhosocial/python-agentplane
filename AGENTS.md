@@ -318,6 +318,22 @@ python-agentplane（框架库 + console 应用）
 step-up 挂载、错误码与 JSON 契约、基础模板、静态渲染与守卫测试**随框架分发**，纪律由测试
 强制而不是靠约定。
 
+### 权限申告（Permission Declaration）
+
+定义了权限的应用必须同时提供两份申告，且同源：
+
+- **机器可读**：`AppManifest.permissions` 由该应用自己的 scope 词表生成，供部署工具与 console
+  汇总。框架不维护第二份权限清单，也不替应用发明权限。
+- **人类可读**：应用在自己的管理面提供申告页（如 `/admin/permissions`），说明本应用、每条
+  scope 的作用 / 建议持有人 / 风险 / 生效位置，以及依赖的关联系统。数据由应用注入；框架只
+  提供页面与渲染原语（如提供），不拥有这些数据。
+- **部署一致**：身份提供商的 client scope 目录由各应用的 manifest 生成，部署脚本与 realm
+  不再手写第二份。
+- **边界**：应用不得替部署宣布别家应用的存在；部署的应用子集由 console / 部署注册表拥有，
+  应用只能以只读投影展示。
+- **守护**：完整性（每条 scope 有申告、每个工具映射到已申告的 scope、无孤儿）随应用测试
+  分发；页面按静态渲染验证（六语言、RTL）。
+
 ## 吸收计划（python-mcpserver）
 
 看板见 `python-email-tracker/.claude/plan/2026-11-06/mcpserver-absorption.md`：
