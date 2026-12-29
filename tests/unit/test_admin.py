@@ -27,6 +27,36 @@ def test_resolve_app_rejects_unknown_module() -> None:
         resolve_app("no_such_module_xyz:factory")
 
 
+def test_the_operator_command_is_read_into_typed_fields() -> None:
+    """The tracks read one object, not a namespace with command-specific keys."""
+    import argparse
+
+    from rhosocial.agentplane.admin.command import AdminCommand
+
+    parser = argparse.ArgumentParser()
+    sub = parser.add_subparsers(dest="command", required=True)
+    listing = sub.add_parser("routes")
+    listing.add_argument("--json", action="store_true")
+    serve = sub.add_parser("runserver")
+    serve.add_argument("--host", default="10.0.0.1")
+    serve.add_argument("--port", type=int, default=9000)
+    serve.add_argument("--log-level", default="warning")
+
+    listing_command = AdminCommand.from_namespace(parser.parse_args(["routes", "--json"]))
+    assert (listing_command.name, listing_command.json) == ("routes", True)
+    assert (listing_command.host, listing_command.port) == ("127.0.0.1", 8000)
+
+    serve_command = AdminCommand.from_namespace(
+        parser.parse_args(["runserver", "--host", "0.0.0.0", "--port", "9100"])
+    )
+    assert (serve_command.host, serve_command.port, serve_command.log_level) == (
+        "0.0.0.0",
+        9100,
+        "warning",
+    )
+    assert serve_command.json is False
+
+
 def test_main_requires_app() -> None:
     with pytest.raises(SystemExit):
         main(["routes"])

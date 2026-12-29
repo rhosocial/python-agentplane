@@ -13,25 +13,25 @@ import sys
 from typing import Any
 
 from ..shell.cli.common import emit_human, emit_json
+from .command import AdminCommand
 
 
-def run_command(application: Any, args: Any) -> int:
-    command = args.command
-    if command == "runserver":
+def run_command(application: Any, command: AdminCommand) -> int:
+    if command.name == "runserver":
         import uvicorn
         from fastapi import FastAPI
 
         app = FastAPI()
         application.mount_rest(app)
-        uvicorn.run(app, host=args.host, port=args.port, log_level=args.log_level)
+        uvicorn.run(app, host=command.host, port=command.port, log_level=command.log_level)
         return 0
 
-    if command in {"init_db", "upgrade"}:
-        return _run_lifecycle(application, command)
+    if command.name in {"init_db", "upgrade"}:
+        return _run_lifecycle(application, command.name)
 
-    protocol = {"routes": "rest", "commands": "cli", "tools": "mcp"}[command]
+    protocol = {"routes": "rest", "commands": "cli", "tools": "mcp"}[command.name]
     rows = application.inventory(protocol)
-    if getattr(args, "json", False):
+    if command.json:
         emit_json(sys.stdout, rows)
     else:
         for row in rows:
@@ -39,7 +39,7 @@ def run_command(application: Any, args: Any) -> int:
     return 0
 
 
-def _run_lifecycle(application: Any, command: str) -> int:
+def _run_lifecycle(application: Any, name: str) -> int:
     storage = application.container.real_storage()
     if storage is None:
         emit_human(sys.stdout, "this application registers no real storage; nothing to do")
@@ -53,7 +53,7 @@ def _run_lifecycle(application: Any, command: str) -> int:
         )
         return 3
 
-    step = lifecycle.initialize_storage if command == "init_db" else lifecycle.upgrade_storage
+    step = lifecycle.initialize_storage if name == "init_db" else lifecycle.upgrade_storage
 
     async def run() -> None:
         async with storage.connection():

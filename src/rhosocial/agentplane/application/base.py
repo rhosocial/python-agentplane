@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import inspect
 from collections.abc import Iterable, Mapping
-from typing import Any, Protocol
+from typing import Any, Protocol, runtime_checkable
 
 from ..actions import ActionSpec
 from ..errors import NotFound, ValidationError
@@ -25,6 +25,18 @@ class MountedActionLike(Protocol):
 
     @property
     def surface(self) -> str: ...
+
+
+@runtime_checkable
+class StorageHolder(Protocol):
+    """An assembly root that carries a storage seam (a Container of either track).
+
+    The Applications accept any container object, including a test stub that
+    holds no storage at all; this structural type is what tells the two apart
+    without probing for an attribute.
+    """
+
+    storage: Any
 
 
 def validate_mounted(
@@ -110,9 +122,12 @@ def default_resources(container: Any) -> dict[str, Any]:
     Only ``db`` is framework-defined: it is the storage seam, which satisfies
     the ``ConnectionSource`` shape (``connection(timeout=...)``). An Action
     borrows inside its SQL section; no shell opens a request-level scope (D12).
+
+    ``container`` is read as :class:`StorageHolder`: a Container of either
+    track qualifies, and a stub that carries no storage simply contributes
+    nothing.
     """
     resources: dict[str, Any] = {}
-    storage = getattr(container, "storage", None)
-    if storage is not None:
-        resources["db"] = storage
+    if isinstance(container, StorageHolder) and container.storage is not None:
+        resources["db"] = container.storage
     return resources

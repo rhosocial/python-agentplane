@@ -15,6 +15,7 @@ from collections.abc import Callable, Sequence
 from typing import Any
 
 from .. import __version__
+from .command import DEFAULT_HOST, DEFAULT_LOG_LEVEL, DEFAULT_PORT, AdminCommand
 
 _APP_ENV = "AP_APP"
 
@@ -65,9 +66,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     sub = parser.add_subparsers(dest="command", required=True)
 
     serve = sub.add_parser("runserver", help="serve the REST shell with the host's dev server")
-    serve.add_argument("--host", default="127.0.0.1")
-    serve.add_argument("--port", type=int, default=8000)
-    serve.add_argument("--log-level", default="info")
+    serve.add_argument("--host", default=DEFAULT_HOST)
+    serve.add_argument("--port", type=int, default=DEFAULT_PORT)
+    serve.add_argument("--log-level", default=DEFAULT_LOG_LEVEL)
 
     sub.add_parser("init_db", help="create absent tables (app lifecycle)")
     sub.add_parser("upgrade", help="move the schema to the running version")
@@ -84,14 +85,15 @@ def main(argv: Sequence[str] | None = None) -> int:
     if not args.app:
         parser.error("no --app given")
 
+    command = AdminCommand.from_namespace(args)
     application = resolve_app(args.app)()
     if _track_of(application) == "sync":
         from .sync import run_command
 
-        return run_command(application, args)
+        return run_command(application, command)
     from .async_ import run_command
 
-    return run_command(application, args)
+    return run_command(application, command)
 
 
 if __name__ == "__main__":

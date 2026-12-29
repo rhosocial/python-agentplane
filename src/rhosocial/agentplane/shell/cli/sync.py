@@ -13,8 +13,8 @@ from ...context import ActionContext
 from ...errors import AgentplaneError
 from ...inputs import parse_input
 from .common import (
+    ParsedCommand,
     build_parser,
-    collect_input,
     emit_error,
     emit_human,
     emit_json,
@@ -50,34 +50,40 @@ class CliShell:
         if self._parser is None or self._application is None:
             raise RuntimeError("CLI shell is not mounted on an Application")
         try:
-            args = self._parser.parse_args(list(argv) if argv is not None else None)
+            namespace = self._parser.parse_args(list(argv) if argv is not None else None)
         except SystemExit as exc:
             return int(exc.code or 0)
 
-        spec = args._agentplane_spec
-        raw = collect_input(spec, args)
+        command = ParsedCommand.from_namespace(namespace)
+        spec = command.spec
         try:
-            input_value = parse_input(spec.input, raw) if spec.input is not None else raw
+            input_value = (
+                parse_input(spec.input, command.raw_input)
+                if spec.input is not None
+                else command.raw_input
+            )
         except AgentplaneError as exc:
-            emit_error(self._err, exc, as_json=bool(getattr(args, "json", False)))
+            emit_error(self._err, exc, as_json=command.json)
             return exit_code(exc)
 
         ctx = ActionContext(
             input=input_value,
-            credential=getattr(args, "token", None),
-            transport={"name": "cli", "cli": {"command": spec.cli.command}},
+            credential=command.token,
+            transport={"name": "cli", "cli": {"command": command.cli.command}},
         )
         ctx.transport["client_key"] = "cli"
         try:
             result = self._application.dispatch(spec.id, ctx)
         except AgentplaneError as exc:
-            emit_error(self._err, exc, as_json=bool(getattr(args, "json", False)))
+            emit_error(self._err, exc, as_json=command.json)
             return exit_code(exc)
 
         payload = render_payload(result)
-        if getattr(args, "json", False):
+        if command.json:
             emit_json(self._out, payload)
         else:
-            render = spec.cli.render if spec.cli is not None else None
-            emit_human(self._out, render(payload) if render is not None else payload)
+            emit_human(
+                self._out,
+                command.cli.render(payload) if command.cli.render is not None else payload,
+            )
         return 0

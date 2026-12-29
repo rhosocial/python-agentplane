@@ -45,7 +45,7 @@ from __future__ import annotations
 import logging
 import math
 from collections.abc import Awaitable, Callable
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from ...errors import ConfigurationError
 from ...security.config import HEALTH_PATH, MCP_PATH, PRM_PATH, ServiceConfig
@@ -58,6 +58,9 @@ from .middleware import (
     ResourceEndpoints,
     ScopeEnforcement,
 )
+
+if TYPE_CHECKING:
+    from mcp.server.mcpserver import MCPServer
 
 __all__ = [
     "build_asgi_app",
@@ -215,7 +218,7 @@ def auth_settings(issuer: str, resource: str) -> Any:
 
 
 def build_mcp_app(
-    server: Any,
+    server: MCPServer[Any],
     *,
     config: ServiceConfig,
     verifier: CredentialSource,
@@ -295,8 +298,8 @@ def build_mcp_app(
         per-user projection row.  See
         :class:`~rhosocial.agentplane.shell.mcp.middleware.PrincipalResolution`.
     """
-    settings = getattr(server, "settings", None)
-    if getattr(settings, "auth", None) is None:
+    settings = server.settings
+    if settings.auth is None:
         raise ConfigurationError(
             "this MCPServer has no auth settings, so it would serve every tool "
             "to every caller. Construct it with "

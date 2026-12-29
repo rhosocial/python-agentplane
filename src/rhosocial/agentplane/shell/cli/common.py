@@ -8,9 +8,10 @@ import argparse
 import json
 import sys
 from collections.abc import Iterable
+from dataclasses import dataclass
 from typing import Any, TextIO
 
-from ...actions import ActionSpec
+from ...actions import ActionSpec, CliBinding
 from ...errors import AgentplaneError
 from ...inputs import schema_type
 from ...views import render_view
@@ -74,7 +75,7 @@ def _add_input_args(parser: argparse.ArgumentParser, spec: ActionSpec) -> None:
     for name, prop in properties.items():
         kind = schema_type(prop)
         # ``run_id`` is addressed as ``--run-id``; argparse stores it back
-        # under ``run_id``, which is the key ``collect_input`` reads.
+        # under ``run_id``, which is the key ``ParsedCommand`` reads.
         option = f"--{name.replace('_', '-')}"
         if kind == "boolean":
             parser.add_argument(option, action="store_true", default=None)
@@ -88,16 +89,49 @@ def _add_input_args(parser: argparse.ArgumentParser, spec: ActionSpec) -> None:
             parser.add_argument(option, default=None)
 
 
-def collect_input(spec: ActionSpec, args: argparse.Namespace) -> dict[str, Any]:
-    if spec.input is None:
-        return {}
-    schema = spec.input.protocol_schema()
-    raw: dict[str, Any] = {}
-    for name in schema.get("properties", {}):
-        value = getattr(args, name, None)
-        if value is not None:
-            raw[name] = value
-    return raw
+@dataclass(frozen=True)
+class ParsedCommand:
+    """One parsed CLI invocation, read from ``argparse`` exactly once.
+
+    ``argparse`` hands back a ``Namespace`` whose attributes the command tree
+    decided; a shell that probes it with ``getattr`` is guessing at its own
+    parser. This value object is the single reader. The tree built by
+    :func:`build_parser` guarantees ``--token`` on the root and ``--json``, the
+    action spec and one option per input property on every leaf, so the reads
+    below are contract, not guesses.
+
+    ``raw_input`` stays a mapping because it is the protocol boundary: the
+    spec's own ``InputModel`` validates it before an Action sees it.
+    """
+
+    spec: ActionSpec
+    cli: CliBinding
+    json: bool
+    token: str | None
+    raw_input: dict[str, Any]
+
+    @classmethod
+    def from_namespace(cls, namespace: argparse.Namespace) -> ParsedCommand:
+        """Read one parsed leaf command into typed fields."""
+        spec: ActionSpec = namespace._agentplane_spec
+        binding = spec.cli
+        if binding is None:
+            raise TypeError(f"action {spec.id!r} has no CLI binding")
+        values = vars(namespace)
+        raw: dict[str, Any] = {}
+        if spec.input is not None:
+            for name in spec.input.protocol_schema().get("properties", {}):
+                value = values[name]
+                if value is not None:
+                    raw[name] = value
+        token = values["token"]
+        return cls(
+            spec=spec,
+            cli=binding,
+            json=bool(values["json"]),
+            token=None if token is None else str(token),
+            raw_input=raw,
+        )
 
 
 def render_payload(view: Any) -> Any:
