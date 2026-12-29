@@ -11,11 +11,15 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
+import httpx  # noqa: E402
+from rhosocial.agentplane_console.access import ConsolePermissions  # noqa: E402
 from rhosocial.agentplane_console.i18n import ConsoleLocales, Translations  # noqa: E402
 from rhosocial.agentplane_console.pages import ConsolePages  # noqa: E402
 from rhosocial.agentplane_console.registry import AppCard  # noqa: E402
 from rhosocial.agentplane_console.settings import ConsoleSettings  # noqa: E402
+from rhosocial.agentplane_console.widgets import WidgetService  # noqa: E402
 
+from rhosocial.agentplane.registry import WidgetDescriptor  # noqa: E402
 from rhosocial.agentplane.security.base import Principal  # noqa: E402
 
 ADMIN = frozenset({"console.admin:admin"})
@@ -58,6 +62,18 @@ class _Registry:
                 license="Apache-2.0",
             ),
         )
+
+
+class _WidgetRegistry:
+    """A catalogue whose one application declares the widgets a test gave it."""
+
+    def __init__(self, *widgets: WidgetDescriptor) -> None:
+        self._card = AppCard(
+            url="https://ghat.example", app_id="ghat", name="Tracker", widgets=widgets
+        )
+
+    async def cards(self) -> tuple[AppCard, ...]:
+        return (self._card,)
 
 
 def _pages(login_url: str = "") -> tuple[ConsolePages, _Directory]:
@@ -106,6 +122,44 @@ async def test_the_dashboard_shows_the_counts_and_the_cards() -> None:
     assert "Tracker" in page.body
     assert "ghat" in page.body
     assert ">1<" in page.body
+
+
+@pytest.mark.asyncio
+async def test_the_dashboard_gates_a_widget_by_the_principals_own_scopes() -> None:
+    """A permission the principal does not hold leaves the summary unfetched."""
+    fetched: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        fetched.append(str(request.url))
+        return httpx.Response(200, json={"items": []})
+
+    widget = WidgetDescriptor(
+        id="latest",
+        kind="summary",
+        title={"en": "Latest runs"},
+        url="https://ghat.example/widgets/latest",
+        required_permission="ghat.runs:read",
+    )
+    registry = _WidgetRegistry(widget)
+    widgets = WidgetService(client=httpx.AsyncClient(transport=httpx.MockTransport(handler)))
+    pages = ConsolePages(
+        ConsoleSettings(admin_scope="console.admin:admin"),
+        directory=_Directory(),
+        registry=registry,
+        widgets=widgets,
+    )
+
+    withheld = Principal("reader", frozenset({ConsolePermissions.APPS_READ}), claims={})
+    denied = await pages.dashboard(withheld, locale="en", url="/")
+    assert denied.status == 200
+    assert fetched == []
+
+    granted = Principal(
+        "reader", frozenset({ConsolePermissions.APPS_READ, "ghat.runs:read"}), claims={}
+    )
+    shown = await pages.dashboard(granted, locale="en", url="/")
+    assert shown.status == 200
+    assert fetched == ["https://ghat.example/widgets/latest"]
 
 
 @pytest.mark.asyncio

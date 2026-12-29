@@ -22,6 +22,7 @@ from rhosocial.agentplane_console.i18n import (  # noqa: E402
     Translations,
 )
 from rhosocial.agentplane_console.preview import PreviewPages  # noqa: E402
+from rhosocial.agentplane_console.settings import ConsoleSettings  # noqa: E402
 
 #: Every msgid the templates and page objects ask for, in either quote style.
 GETTEXT = re.compile(r"gettext\(\s*[\"']([^\"']+)[\"']\s*\)")
@@ -52,6 +53,19 @@ def test_the_six_languages_have_a_catalogue() -> None:
     policy = ConsoleLocales.policy(None)
 
     assert policy.available == frozenset({"en", "zh-CN", "ar", "fr", "ru", "es"})
+
+
+def test_a_deployment_can_add_a_catalogue_directory(tmp_path: Path) -> None:
+    """``locales_extra`` is settings-driven: the policy reads the field, not a guess."""
+    catalogue = tmp_path / "de" / "LC_MESSAGES"
+    catalogue.mkdir(parents=True)
+    (catalogue / "messages.po").write_text('msgid ""\nmsgstr ""\n', encoding="utf-8")
+
+    settings = ConsoleSettings(locales_extra=str(tmp_path))
+    policy = ConsoleLocales.policy(settings)
+
+    assert "de" in policy.available
+    assert policy.catalog("de-DE") == "de"
 
 
 def test_every_catalogue_covers_the_templates() -> None:

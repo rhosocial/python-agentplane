@@ -19,6 +19,7 @@ from fastapi.staticfiles import StaticFiles
 from rhosocial.webui import WebUIAssets
 from starlette.datastructures import MutableHeaders
 
+from rhosocial.agentplane.security.base import Principal
 from rhosocial.agentplane.shell.web.base import Page
 
 from .access import ConsolePermissions
@@ -149,9 +150,9 @@ class FastApiConsole:
             cookie_name=self.settings.access_cookie,
         )
 
-    def require(self, request: Any, permission: str) -> Any:
+    def require(self, request: Any, permission: str) -> Principal:
         """The principal, or the HTTP error a machine client should see."""
-        principal = request.state.principal
+        principal: Principal | None = request.state.principal
         if principal is None:
             raise HTTPException(status_code=401, detail="authentication required")
         if not self.pages.access.can(principal, permission):
@@ -327,7 +328,7 @@ class FastApiConsole:
         async def api_assign_role(user_id: int, role: str, request: Request) -> Any:
             principal = self.require(request, ConsolePermissions.USERS_WRITE)
             changed = await self.api.change_role(
-                actor_subject=getattr(principal, "subject", None),
+                actor_subject=principal.subject,
                 user_id=user_id,
                 role=role,
                 revoke=False,
@@ -338,7 +339,7 @@ class FastApiConsole:
         async def api_revoke_role(user_id: int, role: str, request: Request) -> Any:
             principal = self.require(request, ConsolePermissions.USERS_WRITE)
             changed = await self.api.change_role(
-                actor_subject=getattr(principal, "subject", None),
+                actor_subject=principal.subject,
                 user_id=user_id,
                 role=role,
                 revoke=True,
@@ -349,7 +350,7 @@ class FastApiConsole:
         async def api_add_member(group_id: int, user_id: int, request: Request) -> Any:
             principal = self.require(request, ConsolePermissions.GROUPS_WRITE)
             changed = await self.api.change_membership(
-                actor_subject=getattr(principal, "subject", None),
+                actor_subject=principal.subject,
                 group_id=group_id,
                 user_id=user_id,
                 remove=False,
@@ -360,7 +361,7 @@ class FastApiConsole:
         async def api_remove_member(group_id: int, user_id: int, request: Request) -> Any:
             principal = self.require(request, ConsolePermissions.GROUPS_WRITE)
             changed = await self.api.change_membership(
-                actor_subject=getattr(principal, "subject", None),
+                actor_subject=principal.subject,
                 group_id=group_id,
                 user_id=user_id,
                 remove=True,

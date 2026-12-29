@@ -23,11 +23,11 @@ import asyncio
 import json
 import os
 from collections.abc import AsyncIterator, Iterable
-from contextlib import asynccontextmanager
+from contextlib import AbstractAsyncContextManager, asynccontextmanager
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any, Protocol
 
 from rhosocial.user.audit.models import AsyncAuditLog
 from rhosocial.user.identity.federation import AsyncExternalIdentity
@@ -49,8 +49,62 @@ from rhosocial.user.rbac.models import (
     AsyncUserRole,
 )
 
+from rhosocial.agentplane.core.connection.async_ import borrow
+
 if TYPE_CHECKING:
     from rhosocial.activerecord.backend.base import AsyncStorageBackend
+    from rhosocial.activerecord.connection.pool.async_pool import AsyncBackendPool
+
+
+class DirectoryBackends(Protocol):
+    """Where one directory call gets the backend its models resolve to."""
+
+    def binding(self) -> AbstractAsyncContextManager[None]: ...
+
+
+class FixedDirectoryBackends:
+    """A backend the caller owns: the models are bound to it for one call.
+
+    Model binding is class-level state that the rest of the process also uses,
+    so the previous configuration is restored whatever the call does and one
+    call at a time holds the lock.
+    """
+
+    def __init__(self, backend: AsyncStorageBackend, models: Iterable[type[Any]]) -> None:
+        self._backend = backend
+        self._models = tuple(models)
+        self._lock = asyncio.Lock()
+
+    @asynccontextmanager
+    async def binding(self) -> AsyncIterator[None]:
+        async with self._lock:
+            previous = [(model, model.__backend__) for model in self._models]
+            for model, _configured in previous:
+                model.__backend__ = self._backend
+            try:
+                yield
+            finally:
+                for model, configured in previous:
+                    model.__backend__ = configured
+
+
+class PooledDirectoryBackends:
+    """The pool the container owns: one borrowed backend per call.
+
+    Borrowing sets the library's connection context, so ``model.backend()``
+    resolves to the borrowed backend for the whole call without touching
+    class-level state. Two calls can therefore run at the same time, and each
+    sees its own connection; the pool maps an acquire timeout to
+    ``service_unavailable``.
+    """
+
+    def __init__(self, pool: AsyncBackendPool) -> None:
+        self._pool = pool
+
+    @asynccontextmanager
+    async def binding(self) -> AsyncIterator[None]:
+        async with borrow(self._pool):
+            yield
 
 
 @dataclass(frozen=True)
@@ -128,8 +182,10 @@ class RoleRow:
 class UserDirectory:
     """Read and write the organisation stored in the identity library.
 
-    The backend is injected by the assembly root (it owns the pool), and the
-    library's models are bound to it per call rather than at import time.
+    Two sources are possible: a backend the caller owns (a test, a one-shot
+    command) or the pool the assembly root owns (the served application). In
+    both cases the library's models are resolved per call rather than at import
+    time.
     """
 
     #: Every model a page may touch, so a call binds the whole set at once.
@@ -150,9 +206,23 @@ class UserDirectory:
     #: The epoch every stored instant is measured against, for ``version``.
     EPOCH = datetime(1970, 1, 1, tzinfo=timezone.utc)
 
-    def __init__(self, backend: AsyncStorageBackend) -> None:
-        self._backend = backend
-        self._lock = asyncio.Lock()
+    #: Where a call gets the backend its models should resolve to.
+    _backends: DirectoryBackends
+
+    def __init__(
+        self,
+        backend: AsyncStorageBackend | None = None,
+        *,
+        pool: AsyncBackendPool | None = None,
+    ) -> None:
+        if pool is not None:
+            if backend is not None:
+                raise TypeError("UserDirectory takes a backend or a pool, not both")
+            self._backends = PooledDirectoryBackends(pool)
+            return
+        if backend is None:
+            raise TypeError("UserDirectory needs a backend= or a pool=")
+        self._backends = FixedDirectoryBackends(backend, self.MODELS)
 
     # --- reading -----------------------------------------------------------
 
@@ -539,21 +609,16 @@ class UserDirectory:
 
     @asynccontextmanager
     async def _binding(self) -> AsyncIterator[None]:
-        """Bind the library's models to this directory's backend for one call.
+        """Resolve the backend this directory's models use for one call.
 
-        The previous binding is restored whatever the call does, so a caller that
+        The source decides how: a fixed backend is bound and restored under its
+        lock, a pooled backend borrows one connection for the call's length. The
+        previous binding is restored whatever the call does, so a caller that
         configured the models itself (a test, another service) keeps its own
         configuration.
         """
-        async with self._lock:
-            previous = [(model, model.__backend__) for model in self.MODELS]
-            for model, _configured in previous:
-                model.__backend__ = self._backend
-            try:
-                yield
-            finally:
-                for model, configured in previous:
-                    model.__backend__ = configured
+        async with self._backends.binding():
+            yield
 
     async def _role(self, name: str) -> AsyncRole | None:
         """The role called *name*, or ``None`` when no such role exists."""

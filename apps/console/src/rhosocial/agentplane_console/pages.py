@@ -107,7 +107,7 @@ class ConsolePages:
             cards,
             locale=locale,
             token=token,
-            scopes=getattr(principal, "scopes", frozenset()) if principal else frozenset(),
+            scopes=principal.scopes if principal is not None else frozenset(),
         )
         return self.render(
             "index.html",
@@ -212,7 +212,7 @@ class ConsolePages:
         audit = getattr(self.directory, "audit", None)
         if changed and audit is not None:
             await audit(
-                actor_subject=getattr(principal, "subject", None),
+                actor_subject=principal.subject if principal is not None else None,
                 action="role.revoke" if revoke else "role.assign",
                 entity_type="user_role",
                 entity_id=f"{user_id}:{role}",
@@ -342,7 +342,7 @@ class ConsolePages:
         if recorder is None:
             return
         await recorder(
-            actor_subject=getattr(principal, "subject", None),
+            actor_subject=principal.subject if principal is not None else None,
             action=action,
             entity_type=entity_type,
             entity_id=entity_id,

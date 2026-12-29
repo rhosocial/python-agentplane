@@ -21,7 +21,8 @@ from rhosocial.agentplane.security.csrf.base import CsrfConfig  # noqa: E402
 
 class _Directory:
     def __init__(self) -> None:
-        self.calls: list[tuple[str, int, str]] = []
+        self.calls: list[tuple[object, ...]] = []
+        self.audits: list[dict[str, object]] = []
 
     async def counts(self) -> dict[str, int]:
         return {"users": 1, "roles": 1, "permissions": 2}
@@ -40,6 +41,17 @@ class _Directory:
     async def revoke(self, user_id: int, role: str) -> bool:
         self.calls.append(("revoke", user_id, role))
         return True
+
+    async def add_member(self, group_id: int, user_id: int) -> bool:
+        self.calls.append(("add_member", group_id, user_id))
+        return True
+
+    async def remove_member(self, group_id: int, user_id: int) -> bool:
+        self.calls.append(("remove_member", group_id, user_id))
+        return True
+
+    async def audit(self, **values: object) -> None:
+        self.audits.append(values)
 
 
 class _Registry:
@@ -115,6 +127,29 @@ def test_a_role_change_needs_the_csrf_cookie() -> None:
     )
     assert accepted.status_code == 303
     assert directory.calls == [("assign", 1, "admin")]
+
+
+def test_a_rest_role_change_audits_the_signed_in_subject() -> None:
+    """The route reads the principal's typed subject, not a duck-typed one."""
+    client, directory = _client()
+
+    response = client.put("/api/v1/users/2/roles/viewer", headers={"x-admin": "yes"})
+
+    assert response.status_code == 200
+    assert directory.calls == [("assign", 2, "viewer")]
+    assert directory.audits[-1]["actor_subject"] == "alice"
+    assert directory.audits[-1]["action"] == "role.assign"
+
+
+def test_a_rest_membership_change_audits_the_signed_in_subject() -> None:
+    client, directory = _client()
+
+    response = client.put("/api/v1/groups/3/members/2", headers={"x-admin": "yes"})
+
+    assert response.status_code == 200
+    assert directory.calls == [("add_member", 3, 2)]
+    assert directory.audits[-1]["actor_subject"] == "alice"
+    assert directory.audits[-1]["action"] == "group.member.add"
 
 
 def test_the_language_switch_sets_the_cookie_and_survives() -> None:

@@ -15,6 +15,8 @@ from typing import Any
 
 from rhosocial.agentplane.core.locale import LocalePolicy
 
+from .settings import ConsoleSettings
+
 LOCALES_DIR = Path(__file__).resolve().parent / "locales"
 LOCALE_COOKIE = "RHOSOCIAL_LOCALE"
 
@@ -26,7 +28,7 @@ class ConsoleLocales:
     """Build the language policy for one deployment."""
 
     @classmethod
-    def policy(cls, settings: Any) -> LocalePolicy:
+    def policy(cls, settings: ConsoleSettings | None) -> LocalePolicy:
         """Packaged catalogues first, then any extra directories.
 
         ``<BRAND>_CONSOLE_LOCALES_EXTRA`` is a comma-separated list of
@@ -34,17 +36,18 @@ class ConsoleLocales:
         overridden by the extra one, so a deployment can correct a translation
         without a new release. ``locale.json`` beside a catalogue names the
         language and may declare it right-to-left.
+
+        ``settings=None`` means "the defaults", which is what a catalogue
+        completeness check needs: it asks about the shipped set, not a
+        deployment's overrides.
         """
-        extras = [
-            part.strip()
-            for part in str(getattr(settings, "locales_extra", "")).split(",")
-            if part.strip()
-        ]
+        values = settings if settings is not None else ConsoleSettings()
+        extras = [part.strip() for part in values.locales_extra.split(",") if part.strip()]
         return LocalePolicy.discover(
             [LOCALES_DIR, *extras],
-            mode=str(getattr(settings, "locale_mode", "auto")),
-            default=str(getattr(settings, "locale_default", "en")),
-            fixed=str(getattr(settings, "locale", "en")),
+            mode=values.locale_mode,
+            default=values.locale_default,
+            fixed=values.locale,
             cookie=LOCALE_COOKIE,
         )
 

@@ -66,8 +66,7 @@ class AccessPolicy:
             return False
         if self._admin_scope and self._admin_scope in principal.scopes:
             return True
-        claims = dict(getattr(principal, "claims", None) or {})
-        roles = (claims.get("realm_access") or {}).get("roles") or ()
+        roles = (principal.claims.get("realm_access") or {}).get("roles") or ()
         return bool(self._admin_role) and self._admin_role in roles
 
     def permissions(self, principal: Principal | None) -> frozenset[str]:

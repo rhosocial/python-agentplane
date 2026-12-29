@@ -2,10 +2,11 @@
 
 """The console's entry point: serve, diagnose, export.
 
-This is the one place the pieces are wired: settings from the environment, a
-PostgreSQL backend for the shared identity database, the org service over it,
-and the FastAPI adapter. It is an entry point, so ``main`` exists at module
-level; everything it decides is delegated to the objects it constructs.
+This is the one place the pieces are wired: settings from the environment, the
+``ConsoleDatabase`` that assembles the identity database's pooled backend, the
+org service over it, and the FastAPI adapter. It is an entry point, so ``main``
+exists at module level; everything it decides is delegated to the objects it
+constructs.
 
 The command does not do everyday CRUD. It serves the pages and, when something
 is wrong or needs to leave the system, diagnoses and exports.
@@ -24,6 +25,31 @@ from .fastapi import FastApiConsole
 from .settings import ConsoleSettings
 
 
+@dataclasses.dataclass(frozen=True)
+class ServeOptions:
+    """The ``serve`` subcommand's own options, as one typed value.
+
+    ``argparse`` gives each subcommand only its own options, so these exist
+    exactly when ``serve`` ran. Reading them here is what keeps the dispatch
+    from probing a namespace for options another subcommand would not have.
+    """
+
+    host: str | None = None
+    port: int | None = None
+    ssl_certfile: str | None = None
+    ssl_keyfile: str | None = None
+
+    @classmethod
+    def of(cls, args: argparse.Namespace) -> ServeOptions:
+        """Read the options the ``serve`` parser always defines."""
+        return cls(
+            host=args.host or None,
+            port=args.port,
+            ssl_certfile=args.ssl_certfile or None,
+            ssl_keyfile=args.ssl_keyfile or None,
+        )
+
+
 class ConsoleCommand:
     """The ``agentplane-console`` command."""
 
@@ -39,21 +65,16 @@ class ConsoleCommand:
             raw = ["serve", *raw]
         args = self.parser().parse_args(raw)
         settings = ConsoleSettings.from_sources()
-        command = getattr(args, "command", None) or "serve"
+        command = args.command or "serve"
         if command == "serve":
-            if getattr(args, "host", None):
-                settings = dataclasses.replace(settings, host=args.host)
-            if getattr(args, "port", None):
-                settings = dataclasses.replace(settings, port=args.port)
+            options = ServeOptions.of(args)
+            if options.host:
+                settings = dataclasses.replace(settings, host=options.host)
+            if options.port:
+                settings = dataclasses.replace(settings, port=options.port)
             from rhosocial.activerecord.backend.impl.postgres.async_support import run_coroutine
 
-            run_coroutine(
-                self.serve(
-                    settings,
-                    ssl_certfile=getattr(args, "ssl_certfile", "") or None,
-                    ssl_keyfile=getattr(args, "ssl_keyfile", "") or None,
-                )
-            )
+            run_coroutine(self.serve(settings, options))
             return 0
         from rhosocial.activerecord.backend.impl.postgres.async_support import run_coroutine
 
@@ -122,41 +143,34 @@ class ConsoleCommand:
 
         return parser
 
-    async def serve(
-        self,
-        settings: ConsoleSettings,
-        *,
-        ssl_certfile: str | None = None,
-        ssl_keyfile: str | None = None,
-    ) -> None:
+    async def serve(self, settings: ConsoleSettings, options: ServeOptions) -> None:
         import uvicorn
 
-        backend = await self.connect(settings)
-        try:
-            from .config import ConfigStore, SecretCodec
-            from .org import UserDirectory
+        from .config import ConfigStore, SecretCodec
+        from .database import ConsoleDatabase
 
+        database = ConsoleDatabase(settings)
+        async with database.opened():
             try:
-                settings = await ConfigStore(
-                    backend, codec=SecretCodec.from_environment(settings.master_key)
-                ).overridden(settings)
+                async with database.borrow_backend() as backend:
+                    settings = await ConfigStore(
+                        backend, codec=SecretCodec.from_environment(settings.master_key)
+                    ).overridden(settings)
             except Exception as exc:  # noqa: BLE001 - the bootstrap still serves
                 sys.stderr.write(f"system settings not applied: {exc}\n")
 
-            application = FastApiConsole(settings, directory=UserDirectory(backend)).build()
+            application = FastApiConsole(settings, directory=await database.directory()).build()
             server = uvicorn.Server(
                 uvicorn.Config(
                     application,
                     host=settings.host,
                     port=settings.port,
                     log_level="info",
-                    ssl_certfile=ssl_certfile,
-                    ssl_keyfile=ssl_keyfile,
+                    ssl_certfile=options.ssl_certfile,
+                    ssl_keyfile=options.ssl_keyfile,
                 )
             )
             await server.serve()
-        finally:
-            await backend.disconnect()
 
     async def doctor(self, settings: ConsoleSettings) -> int:
         """Report every dependency; a failure is a line, not an exception."""
@@ -185,13 +199,11 @@ class ConsoleCommand:
                 f"no application is configured ({names.name('APPS')})",
             )
 
-        backend = None
-        try:
-            backend = await self.connect(settings)
-            from .org import UserDirectory
+        from .database import ConsoleDatabase
 
-            directory = UserDirectory(backend)
-            counts = await directory.table_counts()
+        try:
+            async with ConsoleDatabase(settings).opened() as database:
+                counts = await (await database.directory()).table_counts()
             self.report(
                 "ok",
                 "database",
@@ -200,9 +212,6 @@ class ConsoleCommand:
         except Exception as exc:  # noqa: BLE001 - doctor reports, never raises
             failures += 1
             self.report("fail", "database", str(exc)[:240])
-        finally:
-            if backend is not None:
-                await backend.disconnect()
 
         if settings.kc_admin_client_id and settings.kc_admin_client_secret:
             try:
@@ -242,59 +251,56 @@ class ConsoleCommand:
 
     async def db_status(self, settings: ConsoleSettings) -> int:
         """Print the row counts the console would show."""
-        backend = await self.connect(settings)
-        try:
-            from .org import UserDirectory
+        from .database import ConsoleDatabase
 
-            counts = await UserDirectory(backend).table_counts()
-            for name, value in counts.items():
-                sys.stdout.write(f"{name}={value}\n")
-        finally:
-            await backend.disconnect()
+        async with ConsoleDatabase(settings).opened() as database:
+            counts = await (await database.directory()).table_counts()
+        for name, value in counts.items():
+            sys.stdout.write(f"{name}={value}\n")
         return 0
 
     async def config_command(self, settings: ConsoleSettings, args: Any) -> int:
         """Dispatch one `config` action over the store."""
         from .config import ConfigStore, SecretCodec
+        from .database import ConsoleDatabase
 
-        backend = await self.connect(settings)
-        try:
-            store = ConfigStore(
-                backend,
-                codec=SecretCodec.from_environment(settings.master_key),
-            )
-            if args.config_action == "list":
-                if args.known:
-                    entries = await store.entries()
-                    self.print_known({entry.key for entry in entries})
-                    return 0
-                return self.print_entries(
-                    await store.entries(), reveal=args.reveal, as_json=args.json
+        async with ConsoleDatabase(settings).opened() as database:
+            async with database.borrow_backend() as backend:
+                store = ConfigStore(
+                    backend,
+                    codec=SecretCodec.from_environment(settings.master_key),
                 )
-            if args.config_action == "get":
-                entries = await store.view(args.keys)
-                missing = sorted(set(args.keys) - {entry.key for entry in entries})
-                self.print_entries(entries, reveal=args.reveal, as_json=args.json)
-                for key in missing:
-                    sys.stderr.write(f"not set: {key}\n")
-                return 1 if missing else 0
-            if args.config_action in ("set", "secret"):
-                pairs = self.parse_pairs(args.pairs)
-                if args.config_action == "secret":
-                    changed = await store.update({}, secrets=pairs)
-                else:
-                    changed = await store.update(pairs)
-                sys.stdout.write(f"stored {changed} setting(s)\n")
-                return 0
-            if args.config_action == "unset":
-                removed = await store.remove(args.keys)
-                sys.stdout.write(f"removed {removed} setting(s)\n")
-                return 0
-        except (ValueError, RuntimeError) as exc:
-            sys.stderr.write(f"Error: {exc}\n")
-            return 1
-        finally:
-            await backend.disconnect()
+                try:
+                    if args.config_action == "list":
+                        if args.known:
+                            entries = await store.entries()
+                            self.print_known({entry.key for entry in entries})
+                            return 0
+                        return self.print_entries(
+                            await store.entries(), reveal=args.reveal, as_json=args.json
+                        )
+                    if args.config_action == "get":
+                        entries = await store.view(args.keys)
+                        missing = sorted(set(args.keys) - {entry.key for entry in entries})
+                        self.print_entries(entries, reveal=args.reveal, as_json=args.json)
+                        for key in missing:
+                            sys.stderr.write(f"not set: {key}\n")
+                        return 1 if missing else 0
+                    if args.config_action in ("set", "secret"):
+                        pairs = self.parse_pairs(args.pairs)
+                        if args.config_action == "secret":
+                            changed = await store.update({}, secrets=pairs)
+                        else:
+                            changed = await store.update(pairs)
+                        sys.stdout.write(f"stored {changed} setting(s)\n")
+                        return 0
+                    if args.config_action == "unset":
+                        removed = await store.remove(args.keys)
+                        sys.stdout.write(f"removed {removed} setting(s)\n")
+                        return 0
+                except (ValueError, RuntimeError) as exc:
+                    sys.stderr.write(f"Error: {exc}\n")
+                    return 1
         return 2
 
     def print_entries(self, entries: Any, *, reveal: bool, as_json: bool) -> int:
@@ -370,13 +376,10 @@ class ConsoleCommand:
 
     async def audit_export(self, settings: ConsoleSettings, *, out: str, limit: int) -> int:
         """Write audit rows as JSON lines, newest first."""
-        backend = await self.connect(settings)
-        try:
-            from .org import UserDirectory
+        from .database import ConsoleDatabase
 
-            rows = await UserDirectory(backend).audit_rows(limit=limit)
-        finally:
-            await backend.disconnect()
+        async with ConsoleDatabase(settings).opened() as database:
+            rows = await (await database.directory()).audit_rows(limit=limit)
         lines = [
             json.dumps(
                 {
@@ -404,39 +407,6 @@ class ConsoleCommand:
         written = await preview.render(Path(out), locales=locales)
         sys.stdout.write(f"wrote {len(written)} pages to {out}\n")
         return 0
-
-    async def connect(self, settings: ConsoleSettings) -> Any:
-        """Open the shared identity database the identity application created."""
-        from rhosocial.activerecord.backend.impl.postgres.backend import (
-            AsyncPostgresBackend,
-        )
-        from rhosocial.activerecord.backend.impl.postgres.config import (
-            PostgresConnectionConfig,
-        )
-
-        from .org import UserDirectory  # noqa: F401  (registers the models)
-
-        config = PostgresConnectionConfig(
-            host=settings.db_host,
-            port=settings.db_port,
-            username=settings.db_user,
-            password=settings.db_password,
-            database=settings.db_name,
-            sslmode=settings.db_sslmode,
-            options=self.startup_options(settings),
-        )
-        backend = AsyncPostgresBackend(connection_config=config)
-        await backend.connect()
-        await backend.introspect_and_adapt()
-        return backend
-
-    @staticmethod
-    def startup_options(settings: ConsoleSettings) -> dict[str, str]:
-        """libpq options: UTC, and the identity database's schema first."""
-        options = {"timezone": "UTC"}
-        if settings.db_schema and settings.db_schema != "public":
-            options["search_path"] = f"{settings.db_schema},public"
-        return options
 
     @staticmethod
     def report(level: str, name: str, detail: str) -> None:
