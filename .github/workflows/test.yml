@@ -91,7 +91,9 @@ jobs:
           pip install "rhosocial-webui @ git+https://github.com/rhosocial/agentplane-webui.git"
           pip install -e ".[dev,pydantic,web,mcp]"
           pip install -e "apps/console"
-          pip install pyyaml
+          # SQLite is the console tests' in-process stand-in for a database;
+          # the suite's PostgreSQL tests use the service container below.
+          pip install aiosqlite pyyaml
 
       - name: Create the PostgreSQL scenario config
         # The service container is a server; the tests own the database they

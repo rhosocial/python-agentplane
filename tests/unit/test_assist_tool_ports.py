@@ -149,6 +149,8 @@ def test_find_rejects_escaping_patterns() -> None:
         FindFilesRequest(pattern="../*")
     with pytest.raises(ValidationError):
         FindFilesRequest(pattern="C:/secret/*")
+    with pytest.raises(ValidationError):
+        FindFilesRequest(pattern="/secret/*")
 
 
 def test_root_must_be_a_directory(tmp_path: Path) -> None:
