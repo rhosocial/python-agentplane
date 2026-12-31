@@ -33,8 +33,11 @@ from rhosocial.agentplane_console.database import (  # noqa: E402
 )
 from rhosocial.agentplane_console.org import UserDirectory  # noqa: E402
 from rhosocial.agentplane_console.settings import ConsoleSettings  # noqa: E402
-from rhosocial.user.identity.models import AsyncUser  # noqa: E402
-from rhosocial.user.schema import create_all_async, drop_all_async  # noqa: E402
+from rhosocial.user.models.identity.models import AsyncUser  # noqa: E402
+from rhosocial.user.models.impl.postgres.schema import (
+    create_all_async,
+    drop_all_async,
+)  # noqa: E402
 
 from rhosocial.agentplane import ValidationError  # noqa: E402
 

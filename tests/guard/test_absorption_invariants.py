@@ -116,6 +116,24 @@ def test_the_dependency_contract_is_unchanged() -> None:
     assert "orm" not in extras
 
 
+def test_the_framework_carries_no_database_of_its_own() -> None:
+    """The framework half ships no ORM; the task-space storage impl is the only seam.
+
+    The split is deliberate: the framework is protocol- and database-neutral, so
+    a deployment that only needs the shells never installs a driver. The
+    task-space storage implementation under ``task_space_storage`` is the
+    database-facing half of that feature, delivered as an optional extra.
+    """
+    storage = PACKAGE / "models"
+    offenders = [
+        path
+        for path in PACKAGE.rglob("*.py")
+        if "rhosocial.activerecord" in path.read_text(encoding="utf-8")
+        and storage not in path.parents
+    ]
+    assert not offenders, f"the framework reaches for an ORM: {offenders}"
+
+
 def test_the_assembler_keeps_its_calling_shape() -> None:
     """A consumer migrating from the retired package changes imports only."""
     from rhosocial.agentplane.shell.mcp import build_mcp_app

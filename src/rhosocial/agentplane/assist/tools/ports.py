@@ -110,7 +110,15 @@ class FindFilesRequest:
         if len(self.pattern) > self.MAX_PATTERN_CHARS:
             raise ValidationError(f"file pattern exceeds {self.MAX_PATTERN_CHARS} characters")
         candidate = Path(self.pattern)
-        if candidate.is_absolute() or candidate.drive:
+        # ``is_absolute`` and ``drive`` are platform answers: a Windows path on a
+        # POSIX host carries neither, so the spelling is checked too. A pattern
+        # is relative to the port's root on every platform.
+        if (
+            candidate.is_absolute()
+            or candidate.drive
+            or self.pattern.startswith(("/", "\\"))
+            or (len(self.pattern) > 1 and self.pattern[1] == ":")
+        ):
             raise ValidationError("file pattern must be relative to the root")
         if ".." in candidate.parts:
             raise ValidationError("file pattern must not traverse upwards")

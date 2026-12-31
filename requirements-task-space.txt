@@ -1,0 +1,17 @@
+# requirements-task-space.txt
+#
+# The task-space group's install. Two facts drive it:
+#
+# * the storage extra pins the core branch this repository develops against,
+#   and PyPI does not carry that dev version yet;
+# * PostgreSQL is the database the storage ships and the tests need.
+#
+# The core pin comes first so the extra's lower bound is satisfied before pip
+# looks at the package itself.
+#
+#   pip install -r requirements-task-space.txt
+
+rhosocial-activerecord @ git+https://github.com/rhosocial/python-activerecord.git@feature/backend-suggestions
+rhosocial-activerecord-postgres @ git+https://github.com/rhosocial/python-activerecord-postgres.git@feature/backend-suggestions
+pyyaml
+-e .[dev,pydantic,task-space-storage]

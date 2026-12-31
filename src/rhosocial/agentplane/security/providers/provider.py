@@ -15,9 +15,9 @@ cache.
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
-from typing import Any, Callable
+from typing import Any
 
 __all__ = ["IdentityKey", "IdentityProvider", "identity_key"]
 

@@ -212,6 +212,9 @@ class ConsoleSettings:
     db_name: str = "user_dev"
     db_sslmode: str = "prefer"
     db_schema: str = "public"
+    #: The database implementation this deployment uses; startup resolves the
+    #: schema package by name and refuses a vendor it has none for.
+    db_vendor: str = "postgres"
     #: How many connections the identity database's pool may hold. The console
     #: borrows one per directory call, so this is a concurrency budget, not the
     #: number of backends kept open.
@@ -260,6 +263,7 @@ class ConsoleSettings:
             db_name=env.optional("DB_NAME") or user.text("DB_NAME", "user_dev"),
             db_sslmode=env.optional("DB_SSLMODE") or user.text("DB_SSLMODE", "prefer"),
             db_schema=env.optional("DB_SCHEMA") or user.text("DB_SCHEMA", "public"),
+            db_vendor=env.optional("DB_VENDOR") or user.text("DB_VENDOR", "postgres"),
             db_pool_size=int(env.optional("DB_POOL_SIZE") or user.text("DB_POOL_SIZE", "5")),
         )
 

@@ -146,8 +146,8 @@ class ConsoleCommand:
     async def serve(self, settings: ConsoleSettings, options: ServeOptions) -> None:
         import uvicorn
 
-        from .config import ConfigStore, SecretCodec
         from .database import ConsoleDatabase
+        from .models import ConfigStore, SecretCodec
 
         database = ConsoleDatabase(settings)
         async with database.opened():
@@ -262,11 +262,15 @@ class ConsoleCommand:
         the table as present and writes nothing.
         """
         from .database import ConsoleDatabase
-        from .schema import SchemaProvisioner
+        from .models import SchemaProvisioner
 
         async with ConsoleDatabase(settings).opened() as database:
             async with database.borrow_backend() as backend:
-                provisioner = SchemaProvisioner(backend, schema_name=settings.db_schema or None)
+                provisioner = SchemaProvisioner(
+                    backend,
+                    schema_name=settings.db_schema or None,
+                    vendor=settings.db_vendor,
+                )
                 created = await provisioner.provision()
                 table = provisioner.table_name
         state = "created" if created else "present"
@@ -285,8 +289,8 @@ class ConsoleCommand:
 
     async def config_command(self, settings: ConsoleSettings, args: Any) -> int:
         """Dispatch one `config` action over the store."""
-        from .config import ConfigStore, SecretCodec
         from .database import ConsoleDatabase
+        from .models import ConfigStore, SecretCodec
 
         async with ConsoleDatabase(settings).opened() as database:
             async with database.borrow_backend() as backend:

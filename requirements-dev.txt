@@ -1,0 +1,9 @@
+# requirements-dev.txt
+#
+# The framework group's install: this package with the extras its whole suite
+# needs. The core stays dependency-free; ``dev`` carries the test tools, and the
+# shell tests use ``pydantic``, ``web`` and ``mcp``.
+#
+#   pip install -r requirements-dev.txt
+
+-e .[dev,pydantic,web,mcp]

@@ -1,4 +1,4 @@
-# apps/console/src/rhosocial/agentplane_console/schema/postgres.py
+# apps/console/src/rhosocial/agentplane_console/models/impl/postgres/schema.py
 
 """The console's ``system_settings`` table, spelled for PostgreSQL.
 
@@ -8,14 +8,15 @@ it. Nothing here derives from an ActiveRecord declaration and nothing here
 executes: ``--dry-run`` prints the SQL, ``--force`` applies it.
 
     python -m rhosocial.activerecord.backend.impl.postgres named-expression \
-        rhosocial.agentplane_console.schema.postgres.system_settings \
+        rhosocial.agentplane_console.models.impl.postgres.schema.system_settings \
         --force <connection arguments>
 
-The columns must stay in step with ``AsyncSystemSetting`` in ``config.py``.
-That model is the row the console reads and writes; this is the table that
-holds it. PostgreSQL has no ``CREATE TABLE IF NOT EXISTS`` (its dialect refuses
-the clause rather than dropping it), so a second run fails instead of skipping:
-``--dry-run`` first, or drop with :func:`system_settings_drop` and recreate.
+The columns must stay in step with ``AsyncSystemSetting`` in
+``models/system_settings.py``. That model is the row the console reads and
+writes; this is the table that holds it. PostgreSQL has no ``CREATE TABLE IF
+NOT EXISTS`` (its dialect refuses the clause rather than dropping it), so a
+second run fails instead of skipping: ``--dry-run`` first, or drop with
+:func:`system_settings_drop` and recreate.
 
 ``SERIAL`` is what the existing deployments created (an integer key with a
 sequence default). PostgreSQL 10+ also spells this ``GENERATED ... AS IDENTITY``;

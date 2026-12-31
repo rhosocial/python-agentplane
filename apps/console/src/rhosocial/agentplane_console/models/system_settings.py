@@ -1,4 +1,4 @@
-# apps/console/src/rhosocial/agentplane_console/config.py
+# apps/console/src/rhosocial/agentplane_console/models/system_settings.py
 
 """The system configuration: one table, one codec, one typed store.
 
@@ -8,19 +8,23 @@ module moves them into ``system_settings`` rows while keeping the environment
 for bootstrap only (the database, the bind address, the certificate paths and
 the master key that unlocks stored secrets).
 
-Three pieces:
+Four pieces:
 
 - ``SystemSetting`` / ``AsyncSystemSetting`` -- the row: a namespace, a key, a
   JSON value or an encrypted secret, and who last changed it.
 - ``SecretCodec`` -- Fernet over a master key (several keys allow rotation).
 - ``ConfigStore`` -- the typed view: validate a value against
   ``ConsoleSettings``' own annotations, read it back decoded, and audit writes.
+- ``ProviderSettingsSource`` -- the store as one pydantic-settings source, so a
+  deployment's settings class can read the table instead of the environment.
 
 The store binds the library's models to its backend per call, exactly as the
 organisation service does, because model binding is class-level state.
 
-The table itself is created by the deployment, not by this module: its DDL is a
-named query under :mod:`rhosocial.agentplane_console.schema`, applied with the
+This module is dialect-neutral: the row, the codec and the store are the same on
+every database. The table itself is created by the deployment, not by this
+module: its DDL is a named query under
+:mod:`rhosocial.agentplane_console.models.impl.postgres.schema`, applied with the
 backend CLI. Nothing here issues DDL.
 """
 
@@ -48,9 +52,9 @@ from rhosocial.activerecord.base import UseConstraint, UseSqlType
 from rhosocial.activerecord.base.field_proxy import FieldProxy
 from rhosocial.activerecord.field import DefaultTimestampMixin, IntegerPKMixin
 from rhosocial.activerecord.model import ActiveRecord, AsyncActiveRecord
-from rhosocial.user.audit.models import AsyncAuditLog
+from rhosocial.user.models.audit.models import AsyncAuditLog
 
-from .settings import ConsoleSettings
+from ..settings import ConsoleSettings
 
 
 class SecretUnavailableError(RuntimeError):

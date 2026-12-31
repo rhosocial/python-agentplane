@@ -154,18 +154,20 @@ fails rather than creating a second copy of the tables.
 
 The console owns exactly one table, `system_settings`. Its DDL is a **named
 query**: a plain `dialect`-first function returning a typed statement built on
-that backend's own DDL, one module per backend.
+that backend's own DDL, one module per backend under `models/impl/<vendor>/`.
 
 | Module | Functions | Used by |
 |---|---|---|
-| `rhosocial.agentplane_console.schema.postgres` | `system_settings`, `system_settings_drop` | the deployment |
-| `rhosocial.agentplane_console.schema.sqlite` | `system_settings`, `system_settings_drop` | tests and local runs |
+| `rhosocial.agentplane_console.models.impl.postgres.schema` | `system_settings`, `system_settings_drop` | the deployment |
+
+PostgreSQL is the one implemented vendor; a second database is a sibling
+package next to `impl/postgres`, never an edit of it.
 
 A deploy applies the PostgreSQL module with the backend CLI:
 
 ```bash
 python -m rhosocial.activerecord.backend.impl.postgres named-expression \
-    rhosocial.agentplane_console.schema.postgres.system_settings \
+    rhosocial.agentplane_console.models.impl.postgres.schema.system_settings \
     --force --host <host> --database <db> --username <user>
 ```
 
@@ -173,9 +175,9 @@ Discovery and validation of the definitions need no database:
 
 ```bash
 python -m rhosocial.activerecord.backend.impl.postgres named-expression \
-    rhosocial.agentplane_console.schema.postgres --list
+    rhosocial.agentplane_console.models.impl.postgres --list
 python -m rhosocial.activerecord.backend.impl.postgres named-expression \
-    rhosocial.agentplane_console.schema.postgres.system_settings --describe
+    rhosocial.agentplane_console.models.impl.postgres.schema.system_settings --describe
 ```
 
 > The `named-expression` command executes only `Executable` statements
@@ -190,8 +192,10 @@ python -m rhosocial.activerecord.backend.impl.postgres named-expression \
 
 The console itself never issues DDL: `agentplane-console db status` reports
 what exists, and neither `serve` nor `config` creates a table. `AsyncSystemSetting`
-in `config.py` declares the row the console reads and writes; the named query
-above is the one place the table is spelled.
+in `models/system_settings.py` declares the row the console reads and writes; the
+named query above is the one place the table is spelled. The steps a deployment
+runs, in order, are declared in `models/impl/postgres/migration.py`, and
+`agentplane-console db init` applies them behind the introspector guard.
 
 ### Database ownership
 

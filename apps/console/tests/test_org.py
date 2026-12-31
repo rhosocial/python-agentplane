@@ -40,21 +40,24 @@ from rhosocial.agentplane_console.org import (  # noqa: E402
     UserDirectory,
     UserRow,
 )
-from rhosocial.user.audit.models import AsyncAuditLog  # noqa: E402
-from rhosocial.user.identity.federation import AsyncExternalIdentity  # noqa: E402
-from rhosocial.user.identity.models import AsyncUser  # noqa: E402
-from rhosocial.user.rbac.groups import (  # noqa: E402
+from rhosocial.user.models.audit.models import AsyncAuditLog  # noqa: E402
+from rhosocial.user.models.identity.federation import AsyncExternalIdentity  # noqa: E402
+from rhosocial.user.models.identity.models import AsyncUser  # noqa: E402
+from rhosocial.user.models.impl.postgres.schema import (
+    create_all_async,
+    drop_all_async,
+)  # noqa: E402
+from rhosocial.user.models.rbac.groups import (  # noqa: E402
     AsyncGroup,
     AsyncGroupRole,
     AsyncUserGroup,
 )
-from rhosocial.user.rbac.models import (  # noqa: E402
+from rhosocial.user.models.rbac.models import (  # noqa: E402
     AsyncPermission,
     AsyncRole,
     AsyncRolePermission,
     AsyncUserRole,
 )
-from rhosocial.user.schema import create_all_async, drop_all_async  # noqa: E402
 
 
 @pytest_asyncio.fixture

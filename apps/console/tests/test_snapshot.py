@@ -33,8 +33,6 @@ from rhosocial.agentplane_console.access import ConsolePermissions  # noqa: E402
 from rhosocial.agentplane_console.fastapi import FastApiConsole  # noqa: E402
 from rhosocial.agentplane_console.org import UserDirectory  # noqa: E402
 from rhosocial.agentplane_console.settings import ConsoleSettings  # noqa: E402
-from rhosocial.user.identity.federation import AsyncExternalIdentity  # noqa: E402
-from rhosocial.user.identity.models import AsyncUser  # noqa: E402
 from rhosocial.user.integration.directory import (  # noqa: E402
     DirectoryDeletion,
     DirectoryGroup,
@@ -42,20 +40,25 @@ from rhosocial.user.integration.directory import (  # noqa: E402
     DirectorySnapshot,
     DirectoryUser,
 )
-from rhosocial.user.integration.tombstones import (  # noqa: E402
+from rhosocial.user.models.identity.federation import AsyncExternalIdentity  # noqa: E402
+from rhosocial.user.models.identity.models import AsyncUser  # noqa: E402
+from rhosocial.user.models.impl.postgres.schema import (
+    create_all_async,
+    drop_all_async,
+)  # noqa: E402
+from rhosocial.user.models.integration.tombstones import (  # noqa: E402
     AsyncDirectoryDeletionRow,
 )
-from rhosocial.user.rbac.groups import (  # noqa: E402
+from rhosocial.user.models.rbac.groups import (  # noqa: E402
     AsyncGroup,
     AsyncGroupRole,
     AsyncUserGroup,
 )
-from rhosocial.user.rbac.models import (  # noqa: E402
+from rhosocial.user.models.rbac.models import (  # noqa: E402
     AsyncPermission,
     AsyncRole,
     AsyncUserRole,
 )
-from rhosocial.user.schema import create_all_async, drop_all_async  # noqa: E402
 
 from rhosocial.agentplane.security.base import Principal  # noqa: E402
 from rhosocial.agentplane.security.csrf.base import CsrfConfig  # noqa: E402

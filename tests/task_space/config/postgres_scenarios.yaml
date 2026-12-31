@@ -1,0 +1,21 @@
+# tests/task_space/config/postgres_scenarios.yaml
+#
+# The PostgreSQL scenarios the task-space storage tests run against.
+#
+# One entry per server. The database each test needs is created on that server
+# by the fixtures (and dropped afterwards), so a scenario describes a server,
+# never a database. Values support ``${ENV_VAR}`` and ``${ENV_VAR:-fallback}``
+# expansion, so a deployment or a CI job keeps credentials out of the file.
+#
+# This file is tracked and therefore public: it must never name a private
+# server. A developer's own server belongs in a local override -- point
+# ``TASK_SPACE_POSTGRES_SCENARIOS_CONFIG_PATH`` at a file outside the tree, or
+# write ``config/postgres_scenarios.local.yaml`` (git-ignored).
+
+scenarios:
+  postgres_default:
+    host: "127.0.0.1"
+    port: 5432
+    username: "root"
+    password: "${TASK_SPACE_POSTGRES_PASSWORD:-password}"
+    sslmode: "disable"

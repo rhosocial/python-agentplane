@@ -49,3 +49,31 @@ dev.env
 
 # Runtime logs
 logs/
+
+# Local test environment (mirrors python-activerecord-postgres)
+#
+# The scenario files under tests/*/config and apps/*/tests/config are tracked on
+# purpose: they name the shared development server. A local override -- a
+# different host, a real password -- is not: set
+# TASK_SPACE_POSTGRES_SCENARIOS_CONFIG_PATH /
+# CONSOLE_POSTGRES_SCENARIOS_CONFIG_PATH (or POSTGRES_SCENARIOS_CONFIG_PATH) and
+# keep the file next to you, out of the tree.
+/postgres_scenarios.yaml
+/tests/task_space/config/postgres_scenarios.local.yaml
+/apps/console/tests/config/postgres_scenarios.local.yaml
+
+# Certificates: the CA each scenario verifies its server against is committed;
+# private keys and any other certificate are not.
+*.pem
+*.key
+*.crt
+!tests/task_space/config/postgres_root.pem
+!apps/console/tests/config/postgres_root.pem
+
+# Test artefacts a database run leaves behind
+coverage*.xml
+benchmark-output.txt
+*.db
+*.db-journal
+*.sqlite
+*.sqlite3
