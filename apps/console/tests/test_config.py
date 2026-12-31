@@ -37,7 +37,8 @@ from rhosocial.agentplane_console.schema import SchemaProvisioner  # noqa: E402
 from rhosocial.agentplane_console.settings import ConsoleSettings  # noqa: E402
 from rhosocial.user.audit.models import AsyncAuditLog  # noqa: E402
 
-# The audit row references users; importing the model registers its table.
+# The identity models register first: the audit row references ``users``, and
+# the schema builder creates tables in registration order.
 from rhosocial.user.identity.models import AsyncUser  # noqa: E402, F401
 from rhosocial.user.schema import create_all_async, drop_all_async  # noqa: E402
 
