@@ -35,6 +35,7 @@ from rhosocial.agentplane.task_space_storage import (
     TaskQueueDeployment,
     TaskQueueHistory,
     TaskQueueMigration,
+    TaskQueueMigrationRecord,
     TaskQueueMigrations,
     TaskQueueMigrator,
     TaskQueueStorageModule,
@@ -53,9 +54,11 @@ def clean_queue(queue_storage: TaskQueueStorageModule) -> Iterator[None]:
     """Empty the queue rows before each test; the migration history stays."""
     with queue_storage.connection():
         TaskRunQueueRecord.query().where(TaskRunQueueRecord.c.id >= 1).delete_all()
+        TaskQueueMigrationRecord.query().where(TaskQueueMigrationRecord.c.version >= 2).delete_all()
     yield
     with queue_storage.connection():
         TaskRunQueueRecord.query().where(TaskRunQueueRecord.c.id >= 1).delete_all()
+        TaskQueueMigrationRecord.query().where(TaskQueueMigrationRecord.c.version >= 2).delete_all()
 
 
 def later(seconds: int) -> datetime:

@@ -29,7 +29,7 @@ from rhosocial.agentplane_console.schema import (  # noqa: E402
 )
 
 from .support.postgres import (  # noqa: E402
-    DDL_OPTIONS,  # noqa: E402
+    DDL_OPTIONS,
     PostgresScenario,
     identifier,
     scenario,

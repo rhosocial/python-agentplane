@@ -80,34 +80,55 @@ jobs:
           python-version: "3.14"
 
       - name: Install the console and the framework it builds on
-        # The console's siblings are private repositories; the token is a
-        # read-only PAT kept as a repository secret.
-        env:
-          RHOSOCIAL_PAT: ${{ secrets.RHOSOCIAL_PAT }}
+        # Every sibling the console needs is a public repository, so the install
+        # is the same command a contributor runs, with no token.
         run: |
           python -m pip install --upgrade pip
-          git config --global url."https://x-access-token:${RHOSOCIAL_PAT}@github.com/rhosocial".insteadOf "https://github.com/rhosocial"
           pip install -e ".[dev,pydantic,web,mcp]"
           pip install -e "apps/console"
           # The backend pair must match the core branch the storage extra pins.
           pip install "rhosocial-activerecord-postgres @ git+https://github.com/rhosocial/python-activerecord-postgres.git@feature/backend-suggestions"
           pip install pyyaml
 
-      - name: Write the PostgreSQL scenario
+      - name: Create the PostgreSQL scenario config
+        # The service container is a server; the tests own the database they
+        # create on it. The committed file names the development server, so CI
+        # writes its own and points the loader at it.
         run: |
-          cat > apps/console/tests/config/postgres_scenarios.yaml << 'EOF'
+          cat > postgres_scenarios.yaml << EOF
           scenarios:
             postgres_default:
-              host: "127.0.0.1"
+              host: 127.0.0.1
               port: 5432
-              username: "root"
-              password: "password"
-              sslmode: "disable"
+              username: root
+              password: password
+              sslmode: disable
           EOF
-          echo "CONSOLE_POSTGRES_SCENARIOS_CONFIG_PATH=$(pwd)/apps/console/tests/config/postgres_scenarios.yaml" >> "$GITHUB_ENV"
+          echo "CONSOLE_POSTGRES_SCENARIOS_CONFIG_PATH=$(pwd)/postgres_scenarios.yaml" >> "$GITHUB_ENV"
+
+      - name: Install the PostgreSQL client and wait for the service
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes postgresql-client
+          until pg_isready -h 127.0.0.1 -p 5432 -U root; do
+            echo "Waiting for postgres..."
+            sleep 2
+          done
+          echo "postgres is ready!"
 
       - name: Run the console suite
-        run: python -m pytest apps/console/tests -q -p no:warnings
+        run: |
+          python -m pytest apps/console/tests -q -p no:warnings \
+            --cov=rhosocial.agentplane_console --cov-branch --cov-report=xml:coverage-console.xml
+
+      - name: Upload coverage to Codecov
+        uses: codecov/codecov-action@v5
+        with:
+          token: ${{ secrets.CODECOV_TOKEN }}
+          files: ./coverage-console.xml
+          flags: unittests,console
+          name: codecov-console
+          fail_ci_if_error: false
 
   task-space:
     name: Task space (PostgreSQL)
@@ -143,20 +164,42 @@ jobs:
           pip install "rhosocial-activerecord-postgres @ git+https://github.com/rhosocial/python-activerecord-postgres.git@feature/backend-suggestions"
           pip install pyyaml
 
-      - name: Write the PostgreSQL scenario
+      - name: Create the PostgreSQL scenario config
         run: |
-          cat > tests/task_space/config/postgres_scenarios.yaml << 'EOF'
+          cat > postgres_scenarios.yaml << EOF
           scenarios:
             postgres_default:
-              host: "127.0.0.1"
+              host: 127.0.0.1
               port: 5432
-              username: "root"
-              password: "password"
-              sslmode: "disable"
+              username: root
+              password: password
+              sslmode: disable
           EOF
-          echo "TASK_SPACE_POSTGRES_SCENARIOS_CONFIG_PATH=$(pwd)/tests/task_space/config/postgres_scenarios.yaml" >> "$GITHUB_ENV"
+          echo "TASK_SPACE_POSTGRES_SCENARIOS_CONFIG_PATH=$(pwd)/postgres_scenarios.yaml" >> "$GITHUB_ENV"
+
+      - name: Install the PostgreSQL client and wait for the service
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes postgresql-client
+          until pg_isready -h 127.0.0.1 -p 5432 -U root; do
+            echo "Waiting for postgres..."
+            sleep 2
+          done
+          echo "postgres is ready!"
 
       - name: Run the task-space suite
         # Contracts, storage rules, declarations and the deployed queue: the
         # framework's database-facing half, against a real server.
-        run: python -m pytest tests/task_space -q -p no:warnings
+        run: |
+          python -m pytest tests/task_space -q -p no:warnings \
+            --cov=rhosocial.agentplane.task_space_storage --cov-branch \
+            --cov-report=xml:coverage-task-space.xml
+
+      - name: Upload coverage to Codecov
+        uses: codecov/codecov-action@v5
+        with:
+          token: ${{ secrets.CODECOV_TOKEN }}
+          files: ./coverage-task-space.xml
+          flags: unittests,task-space
+          name: codecov-task-space
+          fail_ci_if_error: false

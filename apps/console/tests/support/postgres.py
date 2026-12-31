@@ -14,6 +14,7 @@ The scenario file is read from ``CONSOLE_POSTGRES_SCENARIOS_CONFIG_PATH`` or
 from __future__ import annotations
 
 import os
+import re
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -24,10 +25,26 @@ from rhosocial.activerecord.backend.impl.postgres.config import PostgresConnecti
 from rhosocial.activerecord.backend.options import ExecutionOptions
 from rhosocial.activerecord.backend.schema import StatementType
 
-CONFIG_PATH = Path(
-    os.environ.get("CONSOLE_POSTGRES_SCENARIOS_CONFIG_PATH")
-    or Path(__file__).resolve().parents[1] / "config" / "postgres_scenarios.yaml"
-)
+#: The variable a deployment or a CI job uses to point at its own scenario file.
+ENV_NAME = "CONSOLE_POSTGRES_SCENARIOS_CONFIG_PATH"
+#: The tracked default; it is public, so it never names a private server.
+DEFAULT_PATH = Path(__file__).resolve().parents[1] / "config" / "postgres_scenarios.yaml"
+
+
+def config_path() -> Path:
+    """The scenario file to read: environment, then a local override, then the default.
+
+    ``postgres_scenarios.local.yaml`` next to the tracked file is git-ignored and
+    is where a developer's own server lives.
+    """
+    override = os.environ.get(ENV_NAME)
+    if override:
+        return Path(override)
+    local = DEFAULT_PATH.with_name(DEFAULT_PATH.name.replace(".yaml", ".local.yaml"))
+    return local if local.exists() else DEFAULT_PATH
+
+
+CONFIG_PATH = config_path()
 
 #: The database these tests own on the scenario's server.
 DATABASE = "agentplane_console_test"
@@ -39,10 +56,23 @@ DDL_OPTIONS = ExecutionOptions(stmt_type=StatementType.DDL)
 #: ``database`` and ``enabled`` are not connection parameters.
 SERVER_ONLY_KEYS = ("database", "enabled")
 
+#: ``${NAME}`` and ``${NAME:-fallback}`` in the scenario file.
+_EXPANSION = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)(?::-([^}]*))?\}")
+
+
+def expand(text: str) -> str:
+    """Expand environment references, keeping the configured fallback."""
+
+    def replace(match: re.Match[str]) -> str:
+        name, fallback = match.group(1), match.group(2)
+        return os.environ.get(name, fallback if fallback is not None else "")
+
+    return _EXPANSION.sub(replace, text)
+
 
 def load_scenarios(path: Path = CONFIG_PATH) -> dict[str, dict[str, Any]]:
     """One server-parameter dict per scenario, environment-expanded."""
-    text = os.path.expandvars(path.read_text(encoding="utf-8"))
+    text = expand(path.read_text(encoding="utf-8"))
     data = yaml.safe_load(text) or {}
     entries = data.get("scenarios")
     if not entries:

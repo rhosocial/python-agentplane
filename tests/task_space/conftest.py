@@ -19,6 +19,9 @@ file's server up.
 
 from __future__ import annotations
 
+import asyncio
+import sys
+import warnings
 from collections.abc import AsyncIterator, Iterator
 
 import pytest
@@ -33,7 +36,16 @@ from rhosocial.agentplane.task_space_storage import (
     TaskQueueStorageModule,
 )
 
-from .support.scenarios import PostgresScenario, scenario
+if sys.platform == "win32":
+    # psycopg's async connection cannot run on the proactor loop; the same
+    # switch the sibling PostgreSQL projects make, harmless elsewhere.
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", DeprecationWarning)
+        _policy = asyncio.get_event_loop_policy()
+        if not isinstance(_policy, asyncio.WindowsSelectorEventLoopPolicy):
+            asyncio.set_event_loop_policy(asyncio.WindowsSelectorEventLoopPolicy())
+
+from .support.scenarios import PostgresScenario, scenario  # noqa: E402
 from .support.schema import AsyncQueuedSchema, QueuedSchema
 
 
