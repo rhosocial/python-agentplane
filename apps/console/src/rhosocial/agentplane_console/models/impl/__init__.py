@@ -1,11 +1,12 @@
-# apps/console/src/rhosocial/agentplane_console/schema/impl/__init__.py
+# apps/console/src/rhosocial/agentplane_console/models/impl/__init__.py
 
-"""One package per database the console's schema supports.
+"""One package per database the console's own tables support.
 
 The convention matches the task-space storage and the activerecord backends:
-``impl/<vendor>/`` owns that database's spelling of the console's tables.
+``impl/<vendor>/`` owns everything specific to that database -- the named
+queries that spell the console's tables and the ordered migration list.
 PostgreSQL is the one implemented today
-(:mod:`~rhosocial.agentplane_console.schema.impl.postgres`); SQLite, MySQL and
+(:mod:`~rhosocial.agentplane_console.models.impl.postgres`); SQLite, MySQL and
 the rest are siblings added when a deployment needs them, never edits of the
 PostgreSQL package.
 
@@ -25,7 +26,7 @@ from typing import Any, ClassVar
 #: ``vendor`` -> the package that spells the console's tables for it.
 SUPPORTED: ClassVar[MappingProxyType] = MappingProxyType(
     {
-        "postgres": "rhosocial.agentplane_console.schema.impl.postgres",
+        "postgres": "rhosocial.agentplane_console.models.impl.postgres",
     }
 )
 

@@ -1,22 +1,22 @@
-# apps/console/src/rhosocial/agentplane_console/schema/__init__.py
+# apps/console/src/rhosocial/agentplane_console/models/provisioning.py
 
-"""The console's own tables, defined as named expressions per backend.
+"""The console's own tables, applied to one backend as an ordered deployment step.
 
 Schema creation is a deployment step, not something the running console does.
-The DDL therefore lives in named-query modules -- plain ``dialect``-first
-functions that return typed statements built on the dialect they are handed --
-one module per backend:
+The dialect-neutral half lives here; the spelling of each table lives in
+``models/impl/<vendor>``:
 
-- :mod:`rhosocial.agentplane_console.schema.impl.postgres` -- the deployment.
+- :mod:`rhosocial.agentplane_console.models.impl.postgres` -- the deployment.
 
 The console targets PostgreSQL only. A second database is a sibling package
-under ``schema/impl`` (``impl/<vendor>/``), matching the task-space storage and
+under ``models/impl`` (``impl/<vendor>/``), matching the task-space storage and
 the activerecord backends; nothing in the PostgreSQL package is edited for it.
+The vendor is named explicitly through :class:`SchemaVendors`, never guessed.
 
-Applying them is the backend CLI's job::
+Applying the declarations is the backend CLI's job::
 
     python -m rhosocial.activerecord.backend.impl.postgres named-expression \
-        rhosocial.agentplane_console.schema.impl.postgres.system_settings \
+        rhosocial.agentplane_console.models.impl.postgres.schema.system_settings \
         <connection arguments>
 
 The deployment runs that through ``agentplane-console db init`` instead, so a
@@ -54,7 +54,7 @@ class SchemaModules:
     """
 
     BY_DIALECT = {
-        "postgres": "rhosocial.agentplane_console.schema.impl.postgres",
+        "postgres": "rhosocial.agentplane_console.models.impl.postgres",
     }
 
     @classmethod
@@ -70,11 +70,14 @@ class SchemaModules:
 class SchemaProvisioner:
     """Apply the console's own definitions to one backend, once.
 
-    PostgreSQL refuses ``CREATE TABLE IF NOT EXISTS``, so the guard is the
-    introspector rather than a clause: a second run answers "already present"
-    and writes nothing. A backend without an introspector is refused by the
-    backend library when the existence question is asked, which is the honest
-    answer -- this table cannot be provisioned idempotently there.
+    The steps are the ordered migration list the vendor package declares
+    (``models/impl/<vendor>/migration.py``); this object decides the existence
+    question and executes, never renders a statement itself. PostgreSQL refuses
+    ``CREATE TABLE IF NOT EXISTS``, so the guard is the introspector rather than
+    a clause: a second run answers "already present" and writes nothing. A
+    backend without an introspector is refused by the backend library when the
+    existence question is asked, which is the honest answer -- the tables cannot
+    be provisioned idempotently there.
     """
 
     def __init__(
@@ -97,19 +100,22 @@ class SchemaProvisioner:
         return self.definitions.TABLE_NAME
 
     async def provision(self) -> bool:
-        """Create the table when absent; True when this call created it."""
+        """Create the absent tables in declared order; True when this call created one."""
         definitions = self.definitions
         introspector = self._backend.introspector
-        if await introspector.table_exists(definitions.TABLE_NAME, self._schema_name):
-            return False
-        statement = definitions.system_settings(self._backend.dialect)
-        sql, params = statement.to_sql()
-        await self._backend.execute(
-            sql,
-            params,
-            options=ExecutionOptions(stmt_type=StatementType.DDL),
-        )
-        clear = getattr(introspector, "clear_cache", None)
-        if callable(clear):
-            clear()
-        return True
+        created = False
+        for step in definitions.MIGRATIONS:
+            if await introspector.table_exists(step.table, self._schema_name):
+                continue
+            sql, params = step.statement(self._backend.dialect).to_sql()
+            await self._backend.execute(
+                sql,
+                params,
+                options=ExecutionOptions(stmt_type=StatementType.DDL),
+            )
+            created = True
+        if created:
+            clear = getattr(introspector, "clear_cache", None)
+            if callable(clear):
+                clear()
+        return created

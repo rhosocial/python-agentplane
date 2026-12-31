@@ -19,7 +19,7 @@ from pathlib import Path
 
 import pytest
 import pytest_asyncio
-from rhosocial.agentplane_console.schema import SchemaModules
+from rhosocial.agentplane_console.models import SchemaModules
 from rhosocial.user.audit.models import AsyncAuditLog
 from rhosocial.user.identity.models import AsyncUser
 from rhosocial.user.schema import create_all_async, drop_all_async

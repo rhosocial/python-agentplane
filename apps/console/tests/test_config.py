@@ -23,7 +23,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 from pydantic_settings import BaseSettings, SettingsConfigDict  # noqa: E402
 from rhosocial.agentplane_console.cli import ConsoleCommand  # noqa: E402
-from rhosocial.agentplane_console.config import (  # noqa: E402
+from rhosocial.agentplane_console.models import (  # noqa: E402
     AsyncSystemSetting,
     ConfigStore,
     ProviderSettingsSource,
@@ -47,7 +47,7 @@ def _codec() -> SecretCodec:
 
 async def test_the_deployment_is_idempotent(backend: Any) -> None:
     """A second deployment writes nothing: the introspector guard decides."""
-    from rhosocial.agentplane_console.schema import SchemaProvisioner
+    from rhosocial.agentplane_console.models import SchemaProvisioner
 
     assert await SchemaProvisioner(backend).provision() is False
     assert await AsyncSystemSetting.query().count() == 0

@@ -17,7 +17,7 @@ import pytest_asyncio
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
-from rhosocial.agentplane_console.schema import (  # noqa: E402
+from rhosocial.agentplane_console.models import (  # noqa: E402
     SchemaModules,
     SchemaProvisioner,
 )
@@ -37,7 +37,7 @@ async def empty_table(database: Any):
 
 class TestSchemaModules:
     def test_the_console_has_a_postgres_module(self) -> None:
-        assert SchemaModules.BY_DIALECT["postgres"].endswith("schema.impl.postgres")
+        assert SchemaModules.BY_DIALECT["postgres"].endswith("models.impl.postgres")
 
     def test_a_dialect_without_a_module_is_refused(self) -> None:
         class Unknown:
