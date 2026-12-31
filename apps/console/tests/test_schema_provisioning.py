@@ -1,0 +1,68 @@
+# apps/console/tests/test_schema_provisioning.py
+"""The console's deployment step: create ``system_settings`` once.
+
+The console owns exactly one table, and PostgreSQL refuses ``CREATE TABLE IF
+NOT EXISTS``, so the idempotency has to live in the provisioning step rather
+than in the clause. These tests run that step on SQLite, whose dialect does
+spell ``IF NOT EXISTS``: the introspector guard must answer the same way on
+both, so a second run writes nothing.
+"""
+
+from __future__ import annotations
+
+import sys
+from collections.abc import AsyncIterator
+from pathlib import Path
+from typing import Any
+
+import pytest
+import pytest_asyncio
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+
+from rhosocial.activerecord.backend.impl.sqlite.backend import (  # noqa: E402
+    AsyncSQLiteBackend,
+)
+from rhosocial.agentplane_console.schema import (  # noqa: E402
+    SchemaModules,
+    SchemaProvisioner,
+)
+
+
+@pytest_asyncio.fixture
+async def backend(tmp_path: Path) -> AsyncIterator[Any]:
+    """An empty SQLite database with nothing provisioned yet."""
+    storage = AsyncSQLiteBackend(database=str(tmp_path / "console.db"))
+    await storage.connect()
+    try:
+        yield storage
+    finally:
+        await storage.disconnect()
+
+
+class TestSchemaModules:
+    def test_each_backend_keeps_its_own_module(self) -> None:
+        assert SchemaModules.BY_DIALECT["postgres"].endswith("schema.postgres")
+        assert SchemaModules.BY_DIALECT["sqlite"].endswith("schema.sqlite")
+
+    def test_a_dialect_without_a_module_is_refused(self) -> None:
+        class Unknown:
+            name = "oracle"
+
+        with pytest.raises(ValueError, match="no console schema module"):
+            SchemaModules.for_dialect(Unknown())
+
+
+class TestSchemaProvisioner:
+    async def test_the_first_run_creates_the_table(self, backend: Any) -> None:
+        assert await SchemaProvisioner(backend).provision() is True
+        assert await backend.introspector.table_exists("system_settings")
+
+    async def test_the_second_run_writes_nothing(self, backend: Any) -> None:
+        assert await SchemaProvisioner(backend).provision() is True
+
+        assert await SchemaProvisioner(backend).provision() is False
+        assert await backend.introspector.table_exists("system_settings")
+
+    async def test_the_table_name_comes_from_the_backends_module(self, backend: Any) -> None:
+        assert SchemaProvisioner(backend).table_name == "system_settings"

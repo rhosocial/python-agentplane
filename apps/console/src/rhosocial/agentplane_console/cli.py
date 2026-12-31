@@ -81,7 +81,7 @@ class ConsoleCommand:
         if command == "doctor":
             return run_coroutine(self.doctor(settings))
         if command == "db":
-            return run_coroutine(self.db_status(settings))
+            return run_coroutine(self.db_command(settings, args))
         if command == "config":
             return run_coroutine(self.config_command(settings, args))
         if command == "apps":
@@ -105,8 +105,8 @@ class ConsoleCommand:
 
         sub.add_parser("doctor", help="check configuration, database, Keycloak and apps")
 
-        db = sub.add_parser("db", help="report the console's tables")
-        db.add_argument("action", choices=["status"])
+        db = sub.add_parser("db", help="report or create the console's tables")
+        db.add_argument("action", choices=["status", "init"])
 
         apps = sub.add_parser("apps", help="export the application catalogue")
         apps.add_argument("action", choices=["export"])
@@ -248,6 +248,30 @@ class ConsoleCommand:
             failures += 1
             self.report("fail", "apps", str(exc)[:240])
         return 1 if failures else 0
+
+    async def db_command(self, settings: ConsoleSettings, args: Any) -> int:
+        """Dispatch one `db` action: status is a report, init is provisioning."""
+        if args.action == "init":
+            return await self.db_init(settings)
+        return await self.db_status(settings)
+
+    async def db_init(self, settings: ConsoleSettings) -> int:
+        """Create the console's own table when it is absent.
+
+        The deployment step for the console-owned table; a second run reports
+        the table as present and writes nothing.
+        """
+        from .database import ConsoleDatabase
+        from .schema import SchemaProvisioner
+
+        async with ConsoleDatabase(settings).opened() as database:
+            async with database.borrow_backend() as backend:
+                provisioner = SchemaProvisioner(backend, schema_name=settings.db_schema or None)
+                created = await provisioner.provision()
+                table = provisioner.table_name
+        state = "created" if created else "present"
+        sys.stdout.write(f"{table}={state}\n")
+        return 0
 
     async def db_status(self, settings: ConsoleSettings) -> int:
         """Print the row counts the console would show."""
