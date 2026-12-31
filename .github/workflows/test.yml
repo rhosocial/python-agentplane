@@ -114,8 +114,10 @@ jobs:
 
       - name: Run the console suite
         run: |
-          python -m pytest apps/console/tests -q -p no:warnings \
-            --timeout=60 --timeout-method=thread \
+          # ``-x -v`` stops at the first failure and names the test: the first
+          # CI run of this suite hung without saying which test was responsible.
+          python -m pytest apps/console/tests -x -v -p no:warnings \
+            --timeout=45 --timeout-method=thread \
             --cov=rhosocial.agentplane_console --cov-branch --cov-report=xml:coverage-console.xml
 
       - name: Upload coverage to Codecov
