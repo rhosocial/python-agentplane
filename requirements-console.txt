@@ -15,5 +15,7 @@ rhosocial-user @ git+https://github.com/rhosocial/python-user.git
 rhosocial-webui @ git+https://github.com/rhosocial/agentplane-webui.git
 pyyaml
 aiosqlite
+# A hung test must fail with its stack instead of holding the job for half an hour.
+pytest-timeout
 -e ".[dev,pydantic,web,mcp]"
 -e apps/console

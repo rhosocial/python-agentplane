@@ -115,6 +115,7 @@ jobs:
       - name: Run the console suite
         run: |
           python -m pytest apps/console/tests -q -p no:warnings \
+            --timeout=60 --timeout-method=thread \
             --cov=rhosocial.agentplane_console --cov-branch --cov-report=xml:coverage-console.xml
 
       - name: Upload coverage to Codecov
