@@ -14,6 +14,16 @@ therefore requires the ``[pydantic]`` extra. Persistence is expressed as ports
 (``TaskSpaceCatalog`` / ``TaskRunStore``); real tables and migrations belong
 to the hosting application, not to the framework.
 
+Three contract pieces belong to the application, not to the framework:
+
+* :class:`TaskRunAnnotations` -- the run's own application fields, bounded JSON
+  scalars that the framework never interprets and that are fixed at open;
+* ``TaskEventKind.NOTE`` -- a neutral recorded fact, carrying a short code and a
+  bounded message instead of free-form prose;
+* :class:`TaskSpaceBinding` -- the explicit ``(agent_id, version, content_hash)``
+  triple, so a deployment that publishes no task-space catalog can still drive
+  the machine.
+
 Concrete runtimes are loaded lazily so importing this facade never forces both
 tracks into memory::
 
@@ -26,6 +36,14 @@ from __future__ import annotations
 from importlib import import_module
 from typing import Any
 
+from .annotations import (
+    ANNOTATION_KEY_PATTERN,
+    MAX_ANNOTATION_INTEGER_DIGITS,
+    MAX_ANNOTATION_VALUE_LENGTH,
+    MAX_RUN_ANNOTATIONS,
+    MAX_RUN_ANNOTATIONS_BYTES,
+    TaskRunAnnotations,
+)
 from .base import TaskSpaceModel
 from .catalog import AsyncTaskSpaceCatalog, TaskSpaceCatalog, TaskSpaceLedger
 from .definitions import (
@@ -76,6 +94,8 @@ from .manager import (
 )
 from .runs import (
     HEX_DIGEST_PATTERN,
+    MAX_NOTE_MESSAGE_LENGTH,
+    NOTE_CODE_PATTERN,
     TASK_EVENT_PAYLOAD,
     AsyncTaskRunStore,
     TaskArtifactRef,
@@ -91,6 +111,7 @@ from .runs import (
     TaskFailedEventPayload,
     TaskLimitExceeded,
     TaskModelUsage,
+    TaskNoteEventPayload,
     TaskParametersRefinedEventPayload,
     TaskPermissionSnapshot,
     TaskResumedEventPayload,
@@ -103,6 +124,7 @@ from .runs import (
     TaskRunState,
     TaskRunStateConflict,
     TaskRunStore,
+    TaskSpaceBinding,
     TaskSpaceNotFound,
     TaskSpaceVersionConflict,
     TaskSpaceVersionNotFound,
@@ -140,10 +162,17 @@ _LAZY_RUNTIMES: dict[str, tuple[str, str]] = {
 
 __all__ = [
     "AGENT_ID_PATTERN",
+    "ANNOTATION_KEY_PATTERN",
     "DEFAULT_TTL_SECONDS",
     "HEX_DIGEST_PATTERN",
+    "MAX_ANNOTATION_INTEGER_DIGITS",
+    "MAX_ANNOTATION_VALUE_LENGTH",
     "MAX_LEASE_SECONDS",
+    "MAX_NOTE_MESSAGE_LENGTH",
+    "MAX_RUN_ANNOTATIONS",
+    "MAX_RUN_ANNOTATIONS_BYTES",
     "MAX_TTL_SECONDS",
+    "NOTE_CODE_PATTERN",
     "STEP_ID_PATTERN",
     "TASK_EVENT_PAYLOAD",
     "TASK_TYPE_ID_PATTERN",
@@ -187,6 +216,7 @@ __all__ = [
     "TaskLimits",
     "TaskManager",
     "TaskModelUsage",
+    "TaskNoteEventPayload",
     "TaskOpenRequest",
     "TaskParametersRefinedEventPayload",
     "TaskPayloadSchema",
@@ -200,6 +230,7 @@ __all__ = [
     "TaskRequeueRequest",
     "TaskResumedEventPayload",
     "TaskRun",
+    "TaskRunAnnotations",
     "TaskRunCommit",
     "TaskRunConflict",
     "TaskRunExpired",
@@ -209,6 +240,7 @@ __all__ = [
     "TaskRunState",
     "TaskRunStateConflict",
     "TaskRunStore",
+    "TaskSpaceBinding",
     "TaskSpaceCatalog",
     "TaskSpaceDefinition",
     "TaskSpaceLedger",

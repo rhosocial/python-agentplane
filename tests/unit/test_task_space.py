@@ -14,6 +14,11 @@ from pydantic import ValidationError as PydanticValidationError
 from rhosocial.agentplane.assist.tools import FixedClock, ToolRegistry, ToolSpec
 from rhosocial.agentplane.errors import ValidationError
 from rhosocial.agentplane.task_space import (
+    MAX_ANNOTATION_INTEGER_DIGITS,
+    MAX_ANNOTATION_VALUE_LENGTH,
+    MAX_NOTE_MESSAGE_LENGTH,
+    MAX_RUN_ANNOTATIONS,
+    MAX_RUN_ANNOTATIONS_BYTES,
     AsyncInMemoryTaskRunStore,
     AsyncInMemoryTaskSpaceCatalog,
     AsyncTaskSpaceRuntime,
@@ -32,20 +37,25 @@ from rhosocial.agentplane.task_space import (
     TaskLimitExceeded,
     TaskLimits,
     TaskModelUsage,
+    TaskNoteEventPayload,
     TaskOpenRequest,
     TaskPayloadSchema,
     TaskRun,
+    TaskRunAnnotations,
     TaskRunCommit,
     TaskRunConflict,
     TaskRunExpired,
     TaskRunState,
     TaskRunStateConflict,
+    TaskSpaceBinding,
     TaskSpaceDefinition,
+    TaskSpaceMachine,
     TaskSpaceRuntime,
     TaskSpaceStatus,
     TaskSpaceVersion,
     TaskSpaceVersionConflict,
     TaskSpaceVersionUnavailable,
+    TaskStartedEventPayload,
     TaskStepAttemptConflict,
     TaskStepCompletion,
     TaskStepKind,
@@ -1600,3 +1610,287 @@ def test_run_pins_template_binding_and_refuses_later_changes() -> None:
     assert kept.template_id == "tpl-change"
     assert kept.prepared_ref == "prepared-7"
     assert kept.manifest.template_hash == "tpl-hash-1"
+
+
+def test_run_annotations_round_trip_and_stay_immutable() -> None:
+    """The application's own fields survive every hop and never move."""
+    catalog = activated_catalog()
+    store = InMemoryTaskRunStore()
+    runtime = TaskSpaceRuntime(
+        agent_id="agent-1",
+        catalog=catalog,
+        store=store,
+        clock=FixedClock(instant=T0),
+    )
+    annotations = TaskRunAnnotations(
+        values={"project": "nlq", "attempt": 2, "dry_run": False, "note": None}
+    )
+    run = runtime.open(
+        TaskOpenRequest(
+            task_type_id="change",
+            subject="alice",
+            parameters={"repo": "acme/app"},
+            annotations=annotations,
+        )
+    )
+    assert run.annotations == annotations
+    assert run.annotations.values["project"] == "nlq"
+    assert TaskRun.from_json(json.loads(json.dumps(run.to_json()))) == run
+    stored = store.get(run.run_id)
+    assert stored is not None and stored.annotations == annotations
+    assert TaskRunAnnotations.from_text(annotations.as_text()) == annotations
+
+    started = runtime.start(run.run_id, expected_revision=0)
+    assert started.annotations == annotations
+    assert started.model_dump()["annotations"] == stored.model_dump()["annotations"]
+
+    # A run written before the container existed reads as the empty default.
+    legacy = TaskRun.model_validate(
+        {key: value for key, value in started.model_dump().items() if key != "annotations"}
+    )
+    assert legacy.annotations == TaskRunAnnotations()
+
+    # Annotations are part of the immutable binding: a changed container is
+    # refused exactly like a changed hash or template.
+    changed = TaskRun.model_validate(
+        {
+            **started.model_dump(),
+            "annotations": {"values": {**annotations.values, "project": "other"}},
+        }
+    )
+    with pytest.raises(ValidationError) as refusal:
+        store.commit(TaskRunCommit(run=changed, expected_revision=started.revision))
+    assert "annotations" in str(refusal.value)
+
+    with pytest.raises(PydanticValidationError):
+        changed = TaskRun.model_validate({**started.model_dump(), "annotations": {"values": []}})
+    kept = store.get(run.run_id)
+    assert kept is not None and kept.annotations == annotations
+
+
+def test_run_annotations_bounds_are_enforced_by_the_model() -> None:
+    assert TaskRunAnnotations().values == {}
+    assert TaskRunAnnotations(values={"a.b:c-d_1": "x"}).values == {"a.b:c-d_1": "x"}
+    for invalid in (
+        {f"k{index}": index for index in range(MAX_RUN_ANNOTATIONS + 1)},
+        {"": "empty key"},
+        {"bad key": "space is not allowed"},
+        {"1number": 1},
+        {"x" * 65: "too long a key"},
+        {"émoji": "not ascii"},
+        {"nested": [1, 2]},
+        {"mapping": {"a": 1}},
+        {"tuple": (1,)},
+        {"object": object()},
+        {"long": "x" * (MAX_ANNOTATION_VALUE_LENGTH + 1)},
+        {"infinity": float("inf")},
+        {"nan": float("nan")},
+        {"huge": 10**MAX_ANNOTATION_INTEGER_DIGITS},
+    ):
+        with pytest.raises(PydanticValidationError):
+            TaskRunAnnotations(values=invalid)
+
+    # The whole-container bound is the canonical text, not the sum of parts.
+    wide = {f"k{index}": "z" * 900 for index in range(MAX_RUN_ANNOTATIONS)}
+    assert (
+        len(json.dumps(wide, sort_keys=True, separators=(",", ":")).encode("utf-8"))
+        > MAX_RUN_ANNOTATIONS_BYTES
+    )
+    with pytest.raises(PydanticValidationError):
+        TaskRunAnnotations(values=wide)
+
+    with pytest.raises(ValidationError):
+        TaskRunAnnotations.from_text("{not json")
+    with pytest.raises(ValidationError):
+        TaskRunAnnotations.from_text("[1, 2]")
+    assert TaskRunAnnotations.from_text("") == TaskRunAnnotations()
+    assert TaskRunAnnotations.from_text("  ") == TaskRunAnnotations()
+
+
+def test_annotations_flow_through_intake_into_the_opened_run() -> None:
+    """The intake pins the application fields and the run must agree."""
+    catalog = activated_catalog()
+    version = catalog.get("agent-1", 1)
+    assert version is not None
+    annotations = TaskRunAnnotations(values={"project": "nlq", "source": "acme"})
+    intake = TaskIntake.start(
+        agent_id="agent-1",
+        subject="alice",
+        prompt="change acme/app",
+        created_at=T0,
+        annotations=annotations,
+    )
+    ready = intake.submit(
+        TaskCandidate(task_type_id="change", parameters={"repo": "acme/app"}),
+        version=version,
+        at=T0,
+    )
+    assert ready.annotations == annotations
+    request = TaskOpenRequest.from_intake(ready, user_scopes=("repo:read",))
+    assert request.annotations == annotations
+    store = InMemoryTaskRunStore()
+    runtime = TaskSpaceRuntime(
+        agent_id="agent-1",
+        catalog=catalog,
+        store=store,
+        clock=FixedClock(instant=T0),
+    )
+    opened = runtime.open(request)
+    assert opened.annotations == annotations
+    assert ready.attach_run(opened, at=T0).run_id == opened.run_id
+
+    drifted = runtime.open(
+        TaskOpenRequest(
+            task_type_id="change",
+            subject="alice",
+            parameters={"repo": "acme/app"},
+            annotations=TaskRunAnnotations(values={"project": "other"}),
+        )
+    )
+    with pytest.raises(ValidationError):
+        ready.attach_run(drifted, at=T0)
+
+    plain = TaskIntake.start(
+        agent_id="agent-1", subject="alice", prompt="change acme/app", created_at=T0
+    )
+    assert plain.annotations == TaskRunAnnotations()
+    overridden = TaskOpenRequest.from_intake(
+        plain.submit(
+            TaskCandidate(task_type_id="change", parameters={"repo": "acme/app"}),
+            version=version,
+            at=T0,
+        ),
+        user_scopes=("repo:read",),
+        annotations=annotations,
+    )
+    assert overridden.annotations == annotations
+
+
+def test_a_note_event_is_ordered_contiguous_and_bounded() -> None:
+    """A neutral fact is an event, keeps its place in the stream and moves nothing."""
+    runtime, store, run = open_run()
+    assert run.state is TaskRunState.PENDING
+    run = runtime.start(run.run_id, expected_revision=0)
+    run = runtime.note(
+        run.run_id,
+        code="outcome_late",
+        message="the statement answered after cancellation",
+        expected_revision=run.revision,
+    )
+    assert run.state is TaskRunState.RUNNING
+    assert run.current_step_id == "gather"
+    assert run.steps_completed == 0 and run.tool_calls == 0
+    run = runtime.note(run.run_id, code="first.pass", expected_revision=run.revision)
+
+    events = runtime.events_after(run.run_id, 0, limit=50)
+    assert [event.seq for event in events] == list(range(1, len(events) + 1))
+    assert [event.kind for event in events] == [
+        TaskEventKind.CREATED,
+        TaskEventKind.STARTED,
+        TaskEventKind.NOTE,
+        TaskEventKind.NOTE,
+    ]
+    notes = [event for event in events if event.kind is TaskEventKind.NOTE]
+    assert all(isinstance(event.payload, TaskNoteEventPayload) for event in notes)
+    assert notes[0].payload.code == "outcome_late"
+    assert notes[0].payload.message == "the statement answered after cancellation"
+    assert notes[1].payload.message == ""
+    resumed = runtime.events_after(run.run_id, 3, limit=50)
+    assert [event.kind for event in resumed] == [TaskEventKind.NOTE]
+
+    with pytest.raises(PydanticValidationError):
+        TaskNoteEventPayload(code="Bad Code")
+    with pytest.raises(PydanticValidationError):
+        TaskNoteEventPayload(code="ok", message="x" * (MAX_NOTE_MESSAGE_LENGTH + 1))
+    with pytest.raises(PydanticValidationError):
+        TaskNoteEventPayload(code="ok", message="   ")
+    with pytest.raises(PydanticValidationError):
+        TaskEventDraft(
+            kind=TaskEventKind.NOTE,
+            at=T0,
+            payload=TaskStartedEventPayload(),
+        )
+
+    cancelled = runtime.cancel(run.run_id, expected_revision=run.revision, reason="stop")
+    assert cancelled.state is TaskRunState.CANCELLED
+    with pytest.raises(TaskRunStateConflict):
+        runtime.note(
+            cancelled.run_id,
+            code="outcome_late",
+            expected_revision=cancelled.revision,
+        )
+
+
+@pytest.mark.asyncio
+async def test_async_note_keeps_the_same_order_and_contiguity() -> None:
+    v1 = make_version(1)
+    catalog = AsyncInMemoryTaskSpaceCatalog()
+    await catalog.add(v1)
+    at = v1.created_at
+    await catalog.transition("agent-1", 1, TaskSpaceStatus.VALIDATED, at=at)
+    await catalog.transition("agent-1", 1, TaskSpaceStatus.ACTIVE, at=at + timedelta(seconds=1))
+    store = AsyncInMemoryTaskRunStore()
+    runtime = AsyncTaskSpaceRuntime(
+        agent_id="agent-1", catalog=catalog, store=store, clock=FixedClock(instant=T0)
+    )
+    run = await runtime.open(
+        TaskOpenRequest(task_type_id="change", subject="alice", parameters={"repo": "acme/app"})
+    )
+    run = await runtime.start(run.run_id, expected_revision=0)
+    run = await runtime.note(run.run_id, code="late_outcome", expected_revision=run.revision)
+    events = await runtime.events_after(run.run_id, 0, limit=10)
+    assert [event.seq for event in events] == [1, 2, 3]
+    assert events[-1].kind is TaskEventKind.NOTE
+    assert isinstance(events[-1].payload, TaskNoteEventPayload)
+    assert events[-1].payload.code == "late_outcome"
+
+
+def test_the_machine_binds_by_the_explicit_triple() -> None:
+    """A deployment with no published catalog binds the run by its three values."""
+    runtime, store, run = open_run()
+    binding = TaskSpaceBinding.of_run(run)
+    assert (binding.agent_id, binding.version, binding.content_hash) == (
+        "agent-1",
+        1,
+        run.content_hash,
+    )
+    assert TaskSpaceBinding.from_version(make_version(1)) == binding
+
+    advance = TaskSpaceMachine.start(run, binding, now=T0)
+    assert advance.run.state is TaskRunState.RUNNING
+    committed = store.commit(
+        TaskRunCommit(run=advance.run, expected_revision=run.revision, events=advance.events)
+    )
+    note = TaskSpaceMachine.note(committed, binding, code="triple", now=T0)
+    committed = store.commit(
+        TaskRunCommit(run=note.run, expected_revision=committed.revision, events=note.events)
+    )
+    cancelled = TaskSpaceMachine.cancel(committed, binding, reason="done", now=T0)
+    assert cancelled.run.state is TaskRunState.CANCELLED
+
+    # Each mismatching component is refused with the binding error.
+    for broken in (
+        {**binding.model_dump(), "agent_id": "agent-2"},
+        {**binding.model_dump(), "version": 2},
+        {**binding.model_dump(), "content_hash": "b" * 64},
+    ):
+        refused = TaskSpaceBinding.model_validate(broken)
+        with pytest.raises(TaskSpaceVersionUnavailable):
+            TaskSpaceMachine.start(run, refused, now=T0)
+
+    # A published release carries a lifecycle status; the bare triple does not.
+    draft = make_version(1)
+    assert draft.content_hash == run.content_hash
+    assert not draft.accepts_progress
+    with pytest.raises(TaskSpaceVersionUnavailable):
+        TaskSpaceMachine.start(run, draft, now=T0)
+    assert TaskSpaceMachine.start(run, TaskSpaceBinding.from_version(draft), now=T0).run.state is (
+        TaskRunState.RUNNING
+    )
+
+    with pytest.raises(ValidationError):
+        TaskSpaceMachine.ensure_binding(run, "agent-1")
+    with pytest.raises(PydanticValidationError):
+        TaskSpaceBinding(agent_id="agent-1", version=0, content_hash="a" * 64)
+    with pytest.raises(PydanticValidationError):
+        TaskSpaceBinding(agent_id="agent-1", version=1, content_hash="not a digest")

@@ -7,13 +7,21 @@ calls one of these methods to get the next immutable run plus the events and
 step records to append, and commits that advance through the store. Keeping
 the transitions pure lets the sync and async runtimes share exactly the same
 rules.
+
+Every method takes a *binding*: either the published
+:class:`~rhosocial.agentplane.task_space.definitions.TaskSpaceVersion` a catalog
+hands out, or the explicit
+:class:`~rhosocial.agentplane.task_space.runs.TaskSpaceBinding` triple
+``(agent_id, version, content_hash)`` for a deployment that publishes no task
+space. The binding checks are identical; only the lifecycle rules that read a
+published release's status are skipped when no release was supplied.
 """
 
 from __future__ import annotations
 
 from collections.abc import Mapping
 from datetime import datetime
-from typing import Any
+from typing import Any, TypeAlias
 
 from ..assist.turns import IsoInstant
 from ..errors import ValidationError
@@ -32,12 +40,14 @@ from .runs import (
     TaskEventKind,
     TaskFailedEventPayload,
     TaskLimitExceeded,
+    TaskNoteEventPayload,
     TaskParametersRefinedEventPayload,
     TaskResumedEventPayload,
     TaskRun,
     TaskRunExpired,
     TaskRunState,
     TaskRunStateConflict,
+    TaskSpaceBinding,
     TaskSpaceVersionUnavailable,
     TaskStartedEventPayload,
     TaskStepCompletion,
@@ -49,6 +59,9 @@ from .runs import (
     TaskWaitingInputEventPayload,
 )
 from .schema import TaskPayloadSchema
+
+#: What binds a run to a task space: a published release or the bare triple.
+Binding: TypeAlias = TaskSpaceVersion | TaskSpaceBinding
 
 
 class TaskAdvance(TaskSpaceModel):
@@ -91,15 +104,24 @@ class TaskSpaceMachine:
         return schema.validate(native, where="task output")
 
     @staticmethod
-    def ensure_binding(run: TaskRun, version: TaskSpaceVersion) -> None:
+    def binding_of(binding: Binding) -> TaskSpaceBinding:
+        """The triple a binding stands for, whichever form was supplied."""
+        if isinstance(binding, TaskSpaceVersion):
+            return TaskSpaceBinding.from_version(binding)
+        if isinstance(binding, TaskSpaceBinding):
+            return binding
+        raise ValidationError(f"expected TaskSpaceVersion or TaskSpaceBinding, got {binding!r}")
+
+    @classmethod
+    def ensure_binding(cls, run: TaskRun, binding: Binding) -> None:
+        """Refuse a run bound to different content than the supplied binding."""
         if not isinstance(run, TaskRun):
             raise ValidationError(f"expected TaskRun, got {run!r}")
-        if not isinstance(version, TaskSpaceVersion):
-            raise ValidationError(f"expected TaskSpaceVersion, got {version!r}")
+        expected = cls.binding_of(binding)
         if (
-            run.agent_id != version.agent_id
-            or run.space_version != version.version
-            or run.content_hash != version.content_hash
+            run.agent_id != expected.agent_id
+            or run.space_version != expected.version
+            or run.content_hash != expected.content_hash
         ):
             raise TaskSpaceVersionUnavailable(
                 "task run is not bound to this task space version",
@@ -108,11 +130,29 @@ class TaskSpaceMachine:
                     "agent_id": run.agent_id,
                     "space_version": run.space_version,
                     "content_hash": run.content_hash,
+                    "binding_agent_id": expected.agent_id,
+                    "binding_version": expected.version,
+                    "binding_content_hash": expected.content_hash,
                 },
             )
 
+    @classmethod
+    def ensure_binding_allows_progress(cls, run: TaskRun, binding: Binding) -> None:
+        """The one gate every advance passes: binding, then release status.
+
+        A published version must still accept progress. An explicit triple
+        carries no lifecycle status -- the deployment that supplies it keeps no
+        catalog, so there is no release to be active or retired -- and the
+        binding check is the whole gate.
+        """
+        cls.ensure_binding(run, binding)
+        if isinstance(binding, TaskSpaceVersion):
+            cls.ensure_progress_allowed(binding)
+
     @staticmethod
     def ensure_progress_allowed(version: TaskSpaceVersion) -> None:
+        if not isinstance(version, TaskSpaceVersion):
+            raise ValidationError(f"expected TaskSpaceVersion, got {version!r}")
         if not version.accepts_progress:
             raise TaskSpaceVersionUnavailable(
                 f"task space version {version.version} is {version.status.value} "
@@ -150,9 +190,8 @@ class TaskSpaceMachine:
         return TaskRun.model_validate({**run.model_dump(), **changes})
 
     @classmethod
-    def start(cls, run: TaskRun, version: TaskSpaceVersion, *, now: datetime) -> TaskAdvance:
-        cls.ensure_binding(run, version)
-        cls.ensure_progress_allowed(version)
+    def start(cls, run: TaskRun, binding: Binding, *, now: datetime) -> TaskAdvance:
+        cls.ensure_binding_allows_progress(run, binding)
         cls.ensure_state(run, frozenset({TaskRunState.PENDING}))
         instant = cls.ensure_live(run, now)
         updated = cls._evolve(run, state=TaskRunState.RUNNING, updated_at=instant)
@@ -171,14 +210,13 @@ class TaskSpaceMachine:
     def refine(
         cls,
         run: TaskRun,
-        version: TaskSpaceVersion,
+        binding: Binding,
         task_type: TaskTypeSpec,
         updates: Mapping[str, Any],
         *,
         now: datetime,
     ) -> TaskAdvance:
-        cls.ensure_binding(run, version)
-        cls.ensure_progress_allowed(version)
+        cls.ensure_binding_allows_progress(run, binding)
         if run.terminal:
             raise TaskRunStateConflict(run.run_id, run.state)
         if not isinstance(updates, Mapping):
@@ -205,13 +243,12 @@ class TaskSpaceMachine:
     def wait_for_input(
         cls,
         run: TaskRun,
-        version: TaskSpaceVersion,
+        binding: Binding,
         *,
         wait: TaskWait,
         now: datetime,
     ) -> TaskAdvance:
-        cls.ensure_binding(run, version)
-        cls.ensure_progress_allowed(version)
+        cls.ensure_binding_allows_progress(run, binding)
         cls.ensure_state(run, frozenset({TaskRunState.RUNNING}))
         if not isinstance(wait, TaskWait):
             raise ValidationError(f"task wait must be a TaskWait, got {wait!r}")
@@ -239,9 +276,8 @@ class TaskSpaceMachine:
         )
 
     @classmethod
-    def resume(cls, run: TaskRun, version: TaskSpaceVersion, *, now: datetime) -> TaskAdvance:
-        cls.ensure_binding(run, version)
-        cls.ensure_progress_allowed(version)
+    def resume(cls, run: TaskRun, binding: Binding, *, now: datetime) -> TaskAdvance:
+        cls.ensure_binding_allows_progress(run, binding)
         cls.ensure_state(run, frozenset({TaskRunState.WAITING_INPUT}))
         instant = cls.ensure_live(run, now)
         updated = cls._evolve(
@@ -265,14 +301,13 @@ class TaskSpaceMachine:
     def record_tool_call(
         cls,
         run: TaskRun,
-        version: TaskSpaceVersion,
+        binding: Binding,
         task_type: TaskTypeSpec,
         *,
         tool_name: str,
         now: datetime,
     ) -> TaskAdvance:
-        cls.ensure_binding(run, version)
-        cls.ensure_progress_allowed(version)
+        cls.ensure_binding_allows_progress(run, binding)
         cls.ensure_state(run, frozenset({TaskRunState.RUNNING}))
         if not isinstance(tool_name, str) or not tool_name.strip():
             raise ValidationError("task tool call needs a non-empty tool_name")
@@ -299,14 +334,13 @@ class TaskSpaceMachine:
     def record_step(
         cls,
         run: TaskRun,
-        version: TaskSpaceVersion,
+        binding: Binding,
         task_type: TaskTypeSpec,
         *,
         completion: TaskStepCompletion,
         now: datetime,
     ) -> TaskAdvance:
-        cls.ensure_binding(run, version)
-        cls.ensure_progress_allowed(version)
+        cls.ensure_binding_allows_progress(run, binding)
         cls.ensure_state(run, frozenset({TaskRunState.RUNNING}))
         instant = cls.ensure_live(run, now)
         if not isinstance(completion, TaskStepCompletion):
@@ -452,12 +486,12 @@ class TaskSpaceMachine:
     def cancel(
         cls,
         run: TaskRun,
-        version: TaskSpaceVersion,
+        binding: Binding,
         *,
         reason: str,
         now: datetime,
     ) -> TaskAdvance:
-        cls.ensure_binding(run, version)
+        cls.ensure_binding(run, binding)
         if run.terminal:
             raise TaskRunStateConflict(run.run_id, run.state)
         if not isinstance(reason, str):
@@ -480,6 +514,43 @@ class TaskSpaceMachine:
                     kind=TaskEventKind.CANCELLED,
                     at=instant,
                     payload=TaskCancelledEventPayload(reason=reason),
+                ),
+            ),
+        )
+
+    @classmethod
+    def note(
+        cls,
+        run: TaskRun,
+        binding: Binding,
+        *,
+        code: str,
+        message: str = "",
+        now: datetime,
+    ) -> TaskAdvance:
+        """Append one neutral note: a typed fact that moves nothing.
+
+        The run keeps its state, current step and counters; only ``updated_at``
+        moves. The store assigns the note's ``seq`` like any other event, so the
+        stream stays contiguous and ordered. A note is not progress, so it
+        passes the binding check alone (a run of a deprecated or retired version
+        may still be annotated, exactly as it may still be cancelled); a
+        terminal run is refused, because notes annotate a run that is still
+        unfolding and the store never mutates a finished one.
+        """
+        cls.ensure_binding(run, binding)
+        if run.terminal:
+            raise TaskRunStateConflict(run.run_id, run.state)
+        instant = cls.ensure_live(run, now)
+        payload = TaskNoteEventPayload(code=code, message=message)
+        updated = cls._evolve(run, updated_at=instant)
+        return TaskAdvance(
+            run=updated,
+            events=(
+                TaskEventDraft(
+                    kind=TaskEventKind.NOTE,
+                    at=instant,
+                    payload=payload,
                 ),
             ),
         )

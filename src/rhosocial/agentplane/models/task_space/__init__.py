@@ -30,6 +30,7 @@ from ...task_space.manager import (
 )
 from .impl import TaskSpaceStorages
 from .impl.postgres import (
+    DEFAULT_ANNOTATIONS_TEXT,
     HISTORY_TABLE,
     QUEUE_TABLE,
     SCHEMA_MODULE,
@@ -69,6 +70,7 @@ __all__ = [
     "PORT_ERRORS",
     "QueueRows",
     "QueueUpdates",
+    "DEFAULT_ANNOTATIONS_TEXT",
     "HISTORY_TABLE",
     "QUEUE_TABLE",
     "TaskQueueColumns",

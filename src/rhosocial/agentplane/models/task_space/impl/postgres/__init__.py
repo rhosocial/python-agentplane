@@ -21,6 +21,7 @@ from .migration import (
     TaskQueueSchemaStep,
 )
 from .schema import (
+    DEFAULT_ANNOTATIONS_TEXT,
     HISTORY_TABLE,
     QUEUE_TABLE,
     TaskQueueColumns,
@@ -33,6 +34,7 @@ from .schema import (
 )
 
 __all__ = [
+    "DEFAULT_ANNOTATIONS_TEXT",
     "HISTORY_TABLE",
     "SCHEMA_MODULE",
     "QUEUE_TABLE",

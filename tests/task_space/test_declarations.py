@@ -10,19 +10,32 @@ not involved in what they prove.
 from __future__ import annotations
 
 import inspect
+from datetime import datetime, timezone
+from uuid import uuid4
 
 from rhosocial.activerecord.backend.impl.postgres.dialect import PostgresDialect
+from rhosocial.activerecord.backend.named_expression import NamedExpressionResolver
 
 from rhosocial.agentplane.models.task_space import (
     SCHEMA_MODULE,
     AsyncDatabaseTaskManager,
     DatabaseTaskManager,
+    QueueRows,
     TaskQueueDDL,
     TaskQueueDeployment,
     TaskQueueMigration,
+    TaskQueueMigrations,
     TaskQueueStatements,
     TaskQueueTables,
 )
+from rhosocial.agentplane.task_space import (
+    TaskEnqueueRequest,
+    TaskQueueEntry,
+    TaskQueueState,
+    TaskRunAnnotations,
+)
+
+T0 = datetime(2026, 2, 1, tzinfo=timezone.utc)
 
 
 def postgres_dialect() -> PostgresDialect:
@@ -79,7 +92,7 @@ def test_the_deployment_names_every_declared_expression() -> None:
 def test_a_later_column_migration_renders_only_its_alter() -> None:
     """A later migration adds columns; its steps say so without repeating tables."""
     later_migration = TaskQueueMigration(
-        version=2,
+        version=TaskQueueMigrations.latest_version() + 1,
         name="one more column",
         add_columns=(("task_run_queue", "worker_id"),),
     )
@@ -87,6 +100,94 @@ def test_a_later_column_migration_renders_only_its_alter() -> None:
     assert steps[0].expression.endswith(".add_task_queue_column")
     assert steps[0].parameters == (("table", "task_run_queue"), ("column", "worker_id"))
     assert steps[1:] == TaskQueueDeployment.index_steps()
+
+
+def test_the_annotations_column_arrives_in_one_declared_step() -> None:
+    """The application-annotation column is migration 2, and it renders as an ALTER."""
+    assert TaskQueueMigrations.latest_version() == 2
+    second = TaskQueueMigrations.versioned(2)
+    assert second.add_columns == (("task_run_queue", "annotations"),)
+    steps = TaskQueueDeployment.steps_for(second)
+    assert steps[0].parameters == (("table", "task_run_queue"), ("column", "annotations"))
+    assert steps[0].expression == f"{SCHEMA_MODULE}.add_task_queue_column"
+    assert steps[1:] == TaskQueueDeployment.index_steps()
+
+    dialect = postgres_dialect()
+    statement = (
+        NamedExpressionResolver(steps[0].expression)
+        .load()
+        .execute(dialect, dict(steps[0].parameters))
+    )
+    sql, params = statement.to_sql()
+    assert sql.startswith('ALTER TABLE "task_run_queue" ADD COLUMN "annotations" TEXT')
+    assert "NOT NULL" in sql
+    assert params == ()
+
+    # The column a fresh database creates and the column a migration adds are
+    # the same declaration, so they cannot drift.
+    created = TaskQueueDDL.create_statement(dialect, "task_run_queue")
+    created_sql, _created_params = created.to_sql()
+    assert "annotations" in {column.name for column in created.columns}
+    assert "DEFAULT '{}' NOT NULL" in created_sql
+    assert "DEFAULT '{}' NOT NULL" in sql
+
+
+def test_every_declared_migration_renders_cleanly() -> None:
+    """A deployment's whole step list resolves and renders before anything runs."""
+    dialect = postgres_dialect()
+    for migration in TaskQueueMigrations.MIGRATIONS:
+        for step in TaskQueueDeployment.steps_for(migration):
+            statement = (
+                NamedExpressionResolver(step.expression)
+                .load()
+                .execute(dialect, dict(step.parameters))
+            )
+            sql, _params = statement.to_sql()
+            assert sql, f"{step.expression} rendered nothing"
+            assert sql.split(" ", 1)[0] in {"CREATE", "ALTER", "DROP"}
+
+
+def test_a_queue_row_carries_the_run_annotations_as_text() -> None:
+    """The record keeps the canonical text; the typed view reads it back."""
+    annotations = TaskRunAnnotations(values={"project": "nlq", "attempt": 2})
+    request = TaskEnqueueRequest(
+        run_id=uuid4(),
+        agent_id="agent-1",
+        now=T0,
+        annotations=annotations,
+    )
+    fields = QueueRows.enqueue_fields(request)
+    assert fields["annotations"] == annotations.as_text()
+    assert fields["annotations"] == '{"attempt":2,"project":"nlq"}'
+
+    class Row:
+        """A stored row as the record hands it back (attributes only, no table)."""
+
+        run_id = fields["run_id"]
+        agent_id = fields["agent_id"]
+        state = fields["state"]
+        priority = fields["priority"]
+        attempts = fields["attempts"]
+        max_attempts = fields["max_attempts"]
+        available_at = fields["available_at"]
+        lease_token = fields["lease_token"]
+        worker_id = fields["worker_id"]
+        claimed_at = fields["claimed_at"]
+        lease_until = fields["lease_until"]
+        last_error = fields["last_error"]
+        annotations = fields["annotations"]
+        created_at = fields["created_at"]
+        updated_at = fields["updated_at"]
+        finished_at = fields["finished_at"]
+        id = 1
+
+    entry: TaskQueueEntry = QueueRows.entry(Row())
+    assert entry.annotations == annotations
+    assert entry.state is TaskQueueState.QUEUED
+
+    # A row written before the column existed reads as the empty container.
+    Row.annotations = ""
+    assert QueueRows.entry(Row()).annotations == TaskRunAnnotations()
 
 
 def test_the_manager_tracks_are_paired() -> None:

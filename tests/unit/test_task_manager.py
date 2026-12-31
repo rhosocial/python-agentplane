@@ -23,6 +23,7 @@ from rhosocial.agentplane.task_space import (
     TaskQueueState,
     TaskReclaimRequest,
     TaskRequeueRequest,
+    TaskRunAnnotations,
 )
 
 T0 = datetime(2026, 2, 1, tzinfo=timezone.utc)
@@ -357,3 +358,69 @@ async def test_async_manager_matches_sync_rules() -> None:
     assert stats.failed == 1
     assert (await manager.entries(state=TaskQueueState.FAILED))[0].run_id == run_id
     assert await manager.get(run_id) is not None
+
+
+def test_an_enqueue_copies_the_run_annotations_and_no_transition_rewrites_them() -> None:
+    """The entry carries the application's own fields, unchanged, to the end."""
+    fixture = QueueFixture(InMemoryTaskManager())
+    annotations = TaskRunAnnotations(values={"project": "nlq", "attempt": 1, "dry_run": False})
+    run_id = uuid4()
+    fixture.manager.enqueue(
+        TaskEnqueueRequest(
+            run_id=run_id,
+            agent_id="agent-1",
+            now=T0,
+            max_attempts=1,
+            annotations=annotations,
+        )
+    )
+    entry = fixture.manager.get(run_id)
+    assert entry is not None and entry.annotations == annotations
+    assert entry.annotations.values == {"project": "nlq", "attempt": 1, "dry_run": False}
+
+    claimed = fixture.manager.claim(
+        TaskClaimRequest(worker_id="worker-1", now=T0, lease_seconds=10)
+    )
+    assert claimed is not None and claimed.run_id == run_id
+    assert claimed.annotations == annotations
+    assert claimed.lease is not None
+    failed = fixture.manager.fail(
+        TaskFailRequest(
+            run_id=run_id,
+            lease_token=claimed.lease.token,
+            now=T0 + timedelta(seconds=1),
+            error="boom",
+            retryable=False,
+        )
+    )
+    assert failed.annotations == annotations
+    rearmed = fixture.manager.requeue(
+        TaskRequeueRequest(run_id=run_id, now=T0 + timedelta(seconds=2), delay_seconds=5)
+    )
+    assert rearmed.annotations == annotations
+    cancelled = fixture.manager.cancel(
+        TaskCancelRequest(run_id=run_id, now=T0 + timedelta(seconds=3), reason="stop")
+    )
+    assert cancelled.annotations == annotations
+
+    # An entry that never carried any reads as the empty container.
+    plain = fixture.manager.get(fixture.enqueue())
+    assert plain is not None and plain.annotations == TaskRunAnnotations()
+
+
+async def test_async_manager_keeps_the_run_annotations() -> None:
+    """Same rule on the asynchronous track."""
+    manager = AsyncInMemoryTaskManager()
+    annotations = TaskRunAnnotations(values={"project": "nlq"})
+    run_id = uuid4()
+    await manager.enqueue(
+        TaskEnqueueRequest(run_id=run_id, agent_id="agent-1", now=T0, annotations=annotations)
+    )
+    entry = await manager.claim(TaskClaimRequest(worker_id="worker-1", now=T0, lease_seconds=10))
+    assert entry is not None and entry.run_id == run_id
+    assert entry.annotations == annotations
+    assert entry.lease is not None
+    completed = await manager.complete(
+        TaskCompleteRequest(run_id=run_id, lease_token=entry.lease.token, now=T0)
+    )
+    assert completed.annotations == annotations

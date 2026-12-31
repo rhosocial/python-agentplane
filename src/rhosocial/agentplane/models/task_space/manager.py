@@ -26,6 +26,7 @@ from typing import Any
 from uuid import UUID
 
 from ...errors import StorageUnavailable
+from ...task_space.annotations import TaskRunAnnotations
 from ...task_space.manager import (
     TaskCancelRequest,
     TaskClaimRequest,
@@ -231,6 +232,7 @@ class QueueRows:
             "claimed_at": None,
             "lease_until": None,
             "last_error": "",
+            "annotations": request.annotations.as_text(),
             "created_at": moment,
             "updated_at": moment,
             "finished_at": None,
@@ -269,10 +271,20 @@ class QueueRows:
             available_at=available_at,
             lease=lease,
             last_error=str(record.last_error or ""),
+            annotations=cls.annotations(record),
             created_at=created_at,
             updated_at=updated_at,
             finished_at=QueueTimes.parsed(record.finished_at),
         )
+
+    @staticmethod
+    def annotations(record: Any) -> TaskRunAnnotations:
+        """The entry's application fields, read from their stored JSON text.
+
+        A row written before the column existed (or by a deployment that never
+        filled it) holds the empty string; that reads as the empty container.
+        """
+        return TaskRunAnnotations.from_text(str(record.annotations or ""))
 
     @classmethod
     def lease_end(cls, now: datetime, lease_seconds: int) -> datetime:

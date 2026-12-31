@@ -134,6 +134,7 @@ class AsyncTaskSpaceRuntime:
             task_type_id=task_type.task_type_id,
             subject=request.subject,
             parameters=parameters,
+            annotations=request.annotations,
             entry_step_id=task_type.workflow.entry_step_id,
             created_at=instant,
             expires_at=expires_at,
@@ -232,6 +233,25 @@ class AsyncTaskSpaceRuntime:
     ) -> TaskRun:
         run, version, _ = await self._loaded(run_id, expected_revision)
         advance = TaskSpaceMachine.cancel(run, version, reason=reason, now=self._now())
+        return await self._commit(run, advance)
+
+    async def note(
+        self,
+        run_id: UUID,
+        *,
+        code: str,
+        message: str = "",
+        expected_revision: int,
+    ) -> TaskRun:
+        """Record one neutral note against a live run; the state does not move."""
+        run, version, _ = await self._loaded(run_id, expected_revision)
+        advance = TaskSpaceMachine.note(
+            run,
+            version,
+            code=code,
+            message=message,
+            now=self._now(),
+        )
         return await self._commit(run, advance)
 
     async def expire(self, *, now: datetime | None = None) -> tuple[TaskRun, ...]:

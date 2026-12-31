@@ -67,6 +67,11 @@ class TaskQueueMigrations:
             name="task run queue and its migration history",
             tables=(QUEUE_TABLE, HISTORY_TABLE),
         ),
+        TaskQueueMigration(
+            version=2,
+            name="application annotations on the queue entry",
+            add_columns=(("task_run_queue", "annotations"),),
+        ),
     )
 
     @classmethod

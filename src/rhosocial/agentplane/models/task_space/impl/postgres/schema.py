@@ -73,6 +73,9 @@ QUEUE_TABLE = "task_run_queue"
 #: The append-only history table of applied migrations.
 HISTORY_TABLE = "task_queue_migrations"
 
+#: What an entry with no application annotations holds: the empty container.
+DEFAULT_ANNOTATIONS_TEXT = "{}"
+
 #: Milliseconds, the largest timestamp precision every backend keeps.
 STAMP_PRECISION = 3
 
@@ -187,8 +190,15 @@ class TaskQueueColumns:
         )
 
     @classmethod
-    def text(cls, dialect: Any, name: str, *, nullable: bool = False) -> ColumnDefinition:
-        return cls.definition(dialect, name, TextType(dialect), nullable=nullable)
+    def text(
+        cls,
+        dialect: Any,
+        name: str,
+        *,
+        nullable: bool = False,
+        default: str | None = None,
+    ) -> ColumnDefinition:
+        return cls.definition(dialect, name, TextType(dialect), nullable=nullable, default=default)
 
     @classmethod
     def stamp(cls, dialect: Any, name: str) -> ColumnDefinition:
@@ -224,6 +234,7 @@ def task_run_queue(dialect: Any, *, if_not_exists: bool = True) -> CreateTableSt
             TaskQueueColumns.moment(dialect, "claimed_at"),
             TaskQueueColumns.moment(dialect, "lease_until"),
             TaskQueueColumns.string(dialect, "last_error", ERROR_LENGTH, default=""),
+            TaskQueueColumns.text(dialect, "annotations", default=DEFAULT_ANNOTATIONS_TEXT),
             TaskQueueColumns.moment(dialect, "finished_at"),
             TaskQueueColumns.identifier(dialect),
         ],

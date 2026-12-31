@@ -41,6 +41,7 @@ from rhosocial.agentplane.task_space import (
     TaskQueueState,
     TaskReclaimRequest,
     TaskRequeueRequest,
+    TaskRunAnnotations,
 )
 
 from .support.scenarios import PostgresScenario
@@ -51,14 +52,19 @@ T0 = datetime(2026, 2, 1, tzinfo=timezone.utc)
 
 @pytest.fixture(autouse=True)
 def clean_queue(queue_storage: TaskQueueStorageModule) -> Iterator[None]:
-    """Empty the queue rows before each test; the migration history stays."""
+    """Empty the queue rows before each test; the declared migrations stay.
+
+    The two declared migrations (1 and 2) are applied for the session and stay
+    in the history; rows an application records for its own extensions (version
+    3 and up) are the ones a test must not inherit.
+    """
     with queue_storage.connection():
         TaskRunQueueRecord.query().where(TaskRunQueueRecord.c.id >= 1).delete_all()
-        TaskQueueMigrationRecord.query().where(TaskQueueMigrationRecord.c.version >= 2).delete_all()
+        TaskQueueMigrationRecord.query().where(TaskQueueMigrationRecord.c.version >= 3).delete_all()
     yield
     with queue_storage.connection():
         TaskRunQueueRecord.query().where(TaskRunQueueRecord.c.id >= 1).delete_all()
-        TaskQueueMigrationRecord.query().where(TaskQueueMigrationRecord.c.version >= 2).delete_all()
+        TaskQueueMigrationRecord.query().where(TaskQueueMigrationRecord.c.version >= 3).delete_all()
 
 
 def later(seconds: int) -> datetime:
@@ -78,7 +84,7 @@ def test_the_migrator_runs_deployment_steps_and_records_versions(
     with queue_storage.connection():
         history = TaskQueueHistory()
         migrator = TaskQueueMigrator(history, lambda step: None)
-        assert history.applied_versions() == {1}
+        assert history.applied_versions() == {1, 2}
         assert migrator.migrate() == ()
         assert history.pending() == ()
 
@@ -88,6 +94,13 @@ def test_the_migrator_runs_deployment_steps_and_records_versions(
     assert applied == list(TaskQueueDeployment.steps_for(first))
     assert applied[:2] == list(TaskQueueDeployment.table_steps())
 
+    # The annotations column arrives in one ALTER, not by recreating the table.
+    second = TaskQueueMigrations.versioned(2)
+    altered: list[Any] = []
+    TaskQueueMigrator(TaskQueueHistory(), altered.append).apply(second)
+    assert altered[0].parameters == (("table", "task_run_queue"), ("column", "annotations"))
+    assert altered[1:] == list(TaskQueueDeployment.index_steps())
+
 
 def test_the_history_records_and_reports_versions(
     queue_storage: TaskQueueStorageModule,
@@ -95,13 +108,13 @@ def test_the_history_records_and_reports_versions(
     """The version rows are ActiveRecord: a save, a read, and a plan."""
     history = TaskQueueHistory()
     with queue_storage.connection():
-        assert history.applied_versions() == {1}
+        assert history.applied_versions() == {1, 2}
         assert history.pending() == ()
         history.record(TaskQueueMigration(version=7, name="an application extension"), at=T0)
-        assert history.applied_versions() == {1, 7}
+        assert history.applied_versions() == {1, 2, 7}
         assert history.pending() == ()
     assert TaskQueueMigrations.pending(set()) == TaskQueueMigrations.MIGRATIONS
-    assert TaskQueueMigrations.latest_version() == 1
+    assert TaskQueueMigrations.latest_version() == 2
     with pytest.raises(KeyError):
         TaskQueueMigrations.versioned(99)
 
@@ -151,6 +164,40 @@ def test_entries_survive_a_reopen(
         assert entry.state is TaskQueueState.QUEUED
     finally:
         second.close()
+
+
+def test_annotations_survive_every_queue_transition(
+    queue_storage: TaskQueueStorageModule,
+) -> None:
+    """The application fields are one text column, copied and never rewritten."""
+    manager = DatabaseTaskManager(queue_storage)
+    annotations = TaskRunAnnotations(values={"project": "nlq", "attempt": 2, "dry_run": False})
+    run_id = uuid4()
+    manager.enqueue(
+        TaskEnqueueRequest(run_id=run_id, agent_id="agent-1", now=T0, annotations=annotations)
+    )
+    entry = manager.get(run_id)
+    assert entry is not None
+    assert entry.annotations == annotations
+    assert entry.annotations.values == {"project": "nlq", "attempt": 2, "dry_run": False}
+
+    claimed = manager.claim(TaskClaimRequest(worker_id="w", now=T0, lease_seconds=10))
+    assert claimed is not None and claimed.run_id == run_id
+    assert claimed.annotations == annotations
+    assert claimed.lease is not None
+    completed = manager.complete(
+        TaskCompleteRequest(run_id=run_id, lease_token=claimed.lease.token, now=later(1))
+    )
+    assert completed.annotations == annotations
+
+    assert manager.get(uuid4()) is None
+    plain = uuid4()
+    manager.enqueue(TaskEnqueueRequest(run_id=plain, agent_id="agent-1", now=T0))
+    entry = manager.get(plain)
+    assert entry is not None and entry.annotations == TaskRunAnnotations()
+    with queue_storage.connection():
+        row = TaskRunQueueRecord.query().where(TaskRunQueueRecord.c.run_id == str(plain)).one()
+    assert row is not None and row.annotations == "{}"
 
 
 def test_the_persistent_manager_enforces_the_queue_rules(

@@ -88,6 +88,7 @@ class TaskQueueLedger:
             available_at=request.available_at or request.now,
             lease=None,
             last_error="",
+            annotations=request.annotations,
             created_at=request.now,
             updated_at=request.now,
             finished_at=None,

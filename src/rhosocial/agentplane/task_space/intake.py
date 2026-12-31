@@ -25,6 +25,7 @@ from pydantic import AwareDatetime, Field, StrictInt, field_validator, model_val
 
 from ..assist.turns import IsoInstant
 from ..errors import ValidationError
+from .annotations import TaskRunAnnotations
 from .base import TaskSpaceModel
 from .definitions import (
     AGENT_ID_PATTERN,
@@ -133,7 +134,9 @@ class TaskIntake(TaskSpaceModel):
 
     A ready intake also pins ``template_id``, ``prepared_ref`` and the accepted
     ``overrides``, so the run it opens is reproducible from the same template
-    and the same prepared artifact.
+    and the same prepared artifact. ``annotations`` are the application's own
+    run fields: the intake carries them from the prompt to the opened run, and
+    the run's annotations must still match when it is attached.
     """
 
     intake_id: UUID = Field(default_factory=uuid4)
@@ -148,6 +151,7 @@ class TaskIntake(TaskSpaceModel):
     content_hash: str | None = Field(default=None, pattern=HEX_DIGEST_PATTERN)
     task_type_id: str | None = Field(default=None, pattern=TASK_TYPE_ID_PATTERN)
     parameters: dict[str, Any] | None = None
+    annotations: TaskRunAnnotations = Field(default_factory=TaskRunAnnotations)
     template_id: str = ""
     prepared_ref: str = ""
     overrides: Mapping[str, Any] = Field(default_factory=dict)
@@ -216,6 +220,7 @@ class TaskIntake(TaskSpaceModel):
         prompt: str,
         created_at: datetime,
         session_ref: str = "",
+        annotations: TaskRunAnnotations | None = None,
     ) -> TaskIntake:
         """Open a collecting intake for one user prompt."""
         instant = IsoInstant.normalize(created_at, where="task intake created_at")
@@ -224,6 +229,7 @@ class TaskIntake(TaskSpaceModel):
             subject=subject,
             prompt=prompt,
             session_ref=session_ref,
+            annotations=annotations if annotations is not None else TaskRunAnnotations(),
             created_at=instant,
             updated_at=instant,
         )
@@ -319,9 +325,11 @@ class TaskIntake(TaskSpaceModel):
             or run.template_id != self.template_id
             or run.prepared_ref != self.prepared_ref
             or run.parameters != self.parameters
+            or run.annotations != self.annotations
         ):
             raise ValidationError(
-                "task run is not bound to the intake's version, template and parameters"
+                "task run is not bound to the intake's version, template, parameters "
+                "and annotations"
             )
         instant = self._instant(at, "task intake attach at")
         return self._evolve(

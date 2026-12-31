@@ -18,7 +18,7 @@ from __future__ import annotations
 from datetime import datetime, timezone
 from typing import Annotated, Any, ClassVar
 
-from rhosocial.activerecord.backend.expression.types import DateTimeType, VarCharType
+from rhosocial.activerecord.backend.expression.types import DateTimeType, TextType, VarCharType
 from rhosocial.activerecord.base import (
     FieldProxy,
     IdentityAttribute,
@@ -75,6 +75,10 @@ class _QueueEntryFields:
     claimed_at: Annotated[datetime | None, UseSqlType(DateTimeType())] = None
     lease_until: Annotated[datetime | None, UseSqlType(DateTimeType())] = None
     last_error: Annotated[str, UseSqlType(VarCharType(length=ERROR_LENGTH))] = ""
+    #: The application's own run fields, as the canonical JSON text of
+    #: ``TaskRunAnnotations``. Opaque to the storage layer: it is copied, never
+    #: read, and an entry that predates the column holds ``{}``.
+    annotations: Annotated[str, UseSqlType(TextType())] = "{}"
     created_at: Annotated[datetime | None, UseSqlType(DateTimeType())] = None
     updated_at: Annotated[datetime | None, UseSqlType(DateTimeType())] = None
     finished_at: Annotated[datetime | None, UseSqlType(DateTimeType())] = None

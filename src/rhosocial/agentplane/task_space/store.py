@@ -44,6 +44,7 @@ _IMMUTABLE_RUN_FIELDS = (
     "permissions",
     "template_id",
     "prepared_ref",
+    "annotations",
 )
 
 
@@ -67,6 +68,7 @@ class TaskRunLedger:
             task_type_id=request.task_type_id,
             subject=request.subject,
             parameters=request.parameters,
+            annotations=request.annotations,
             state=TaskRunState.PENDING,
             current_step_id=request.entry_step_id,
             created_at=request.created_at,

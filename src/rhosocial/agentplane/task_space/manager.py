@@ -7,6 +7,12 @@ the :class:`~rhosocial.agentplane.task_space.runs.TaskRun`, its events, step
 records and permission snapshot. The manager keeps one queue entry per run:
 priority, availability, retry budget, queue state and the active lease.
 
+A queue entry also carries the application's own
+:class:`~rhosocial.agentplane.task_space.annotations.TaskRunAnnotations`, so a
+worker can read who and what a queued run belongs to without a second read
+against the run store. Annotations are set at enqueue and never change: no
+queue transition rewrites them.
+
 Workers claim an entry, renew the lease while executing and then complete or
 fail it. Every claim mints a fresh lease token, so a stale worker whose lease
 was reclaimed can no longer heartbeat, complete or fail the entry: those calls
@@ -25,6 +31,7 @@ from uuid import UUID
 from pydantic import AwareDatetime, Field, StrictBool, StrictInt, field_validator, model_validator
 
 from ..errors import NotFound, StateConflict
+from .annotations import TaskRunAnnotations
 from .base import TaskSpaceModel
 from .definitions import AGENT_ID_PATTERN
 
@@ -116,6 +123,8 @@ class TaskQueueEntry(TaskSpaceModel):
 
     Higher ``priority`` values are served first. ``attempts`` counts claims
     already granted; a queued entry always has ``attempts < max_attempts``.
+    ``annotations`` are the enqueueing application's own run fields, copied
+    from the run and never interpreted here.
     """
 
     run_id: UUID
@@ -127,6 +136,7 @@ class TaskQueueEntry(TaskSpaceModel):
     available_at: AwareDatetime
     lease: TaskLease | None = None
     last_error: str = ""
+    annotations: TaskRunAnnotations = Field(default_factory=TaskRunAnnotations)
     created_at: AwareDatetime
     updated_at: AwareDatetime
     finished_at: AwareDatetime | None = None
@@ -165,7 +175,11 @@ class TaskQueueEntry(TaskSpaceModel):
 
 
 class TaskEnqueueRequest(TaskSpaceModel):
-    """Register one run for scheduling; ``available_at`` defaults to ``now``."""
+    """Register one run for scheduling; ``available_at`` defaults to ``now``.
+
+    ``annotations`` are the run's own application fields, if the caller has
+    them; a store copies them onto the entry and reads them back unchanged.
+    """
 
     run_id: UUID
     agent_id: str = Field(pattern=AGENT_ID_PATTERN)
@@ -173,6 +187,7 @@ class TaskEnqueueRequest(TaskSpaceModel):
     priority: StrictInt = 0
     available_at: AwareDatetime | None = None
     max_attempts: StrictInt = Field(default=3, ge=1, le=100)
+    annotations: TaskRunAnnotations = Field(default_factory=TaskRunAnnotations)
 
     @model_validator(mode="after")
     def _resolve_available_at(self) -> TaskEnqueueRequest:

@@ -3,14 +3,24 @@
 """Task-run records, append-only events and the task-space run store port.
 
 A run is one task instance bound to an immutable ``(agent_id, version,
-content_hash)`` triple. Its lifecycle is a small explicit state machine; every
-change carries the revision the caller read, and events are numbered
-contiguously so a worker or a UI can resume from the last event it saw.
+content_hash)`` triple; :class:`TaskSpaceBinding` is that triple on its own, for
+a deployment whose task space is never published to a catalog.
+
+Its lifecycle is a small explicit state machine; every change carries the
+revision the caller read, and events are numbered contiguously so a worker or a
+UI can resume from the last event it saw.
 
 The run also carries the subject's permission snapshot captured at open, the
-typed wait while it waits for clarification or a human task, and the artifact
-references it has produced. Step attempts are appended as typed records next to
-the event stream so a finished run can be replayed without re-running tools.
+typed wait while it waits for clarification or a human task, the artifact
+references it has produced and the application's own
+:class:`~rhosocial.agentplane.task_space.annotations.TaskRunAnnotations`. Step
+attempts are appended as typed records next to the event stream so a finished
+run can be replayed without re-running tools.
+
+Events are typed by :class:`TaskEventKind`. A fact that is neither a tool call,
+a step nor a state change is a ``note``: :class:`TaskNoteEventPayload` carries a
+short code and a bounded message, so an application never has to park prose in
+a loose field beside the event stream.
 """
 
 from __future__ import annotations
@@ -31,17 +41,25 @@ from pydantic import (
 )
 
 from ..assist.turns import IsoInstant
-from ..errors import NotFound, StateConflict
+from ..errors import NotFound, StateConflict, ValidationError
+from .annotations import TaskRunAnnotations
 from .base import TaskSpaceModel
 from .definitions import (
     AGENT_ID_PATTERN,
     STEP_ID_PATTERN,
     TASK_TYPE_ID_PATTERN,
+    TaskSpaceVersion,
     TaskStepKind,
     TaskTransitionCondition,
 )
 
 HEX_DIGEST_PATTERN = r"^[0-9a-f]{64}$"
+
+#: A note event's code: short, ASCII, lowercase, at most 64 characters.
+NOTE_CODE_PATTERN = r"^[a-z0-9][a-z0-9_.:-]{0,63}$"
+
+#: The longest message one note event may carry, in characters.
+MAX_NOTE_MESSAGE_LENGTH = 500
 
 
 class TaskSpaceNotFound(NotFound):  # noqa: N818 - the semantic name is the contract
@@ -210,6 +228,49 @@ class TaskLimitExceeded(StateConflict):  # noqa: N818 - the semantic name is the
         self.maximum = maximum
 
 
+class TaskSpaceBinding(TaskSpaceModel):
+    """An explicit ``(agent_id, version, content_hash)`` run binding.
+
+    A run is bound to that triple. The framework's catalog carries one as a
+    published :class:`~rhosocial.agentplane.task_space.definitions.TaskSpaceVersion`,
+    but a deployment that does not publish its task space has no catalog entry
+    to hand out. This model is the binding on its own: the same three values,
+    validated the same way, accepted everywhere a version is.
+
+    It is a *binding credential*, never a definition: it names which task-space
+    content a run executes and nothing else. Rules that need the content -- the
+    task type, its parameter schema, its workflow -- still require the task
+    type; rules that need the release's lifecycle status (may this version
+    still accept progress?) apply only when a published version is supplied.
+    """
+
+    agent_id: str = Field(pattern=AGENT_ID_PATTERN)
+    version: StrictInt = Field(gt=0)
+    content_hash: str = Field(pattern=HEX_DIGEST_PATTERN)
+
+    @classmethod
+    def from_version(cls, version: TaskSpaceVersion) -> TaskSpaceBinding:
+        """The triple one published version binds."""
+        if not isinstance(version, TaskSpaceVersion):
+            raise ValidationError(f"task space binding needs TaskSpaceVersion, got {version!r}")
+        return cls(
+            agent_id=version.agent_id,
+            version=version.version,
+            content_hash=version.content_hash,
+        )
+
+    @classmethod
+    def of_run(cls, run: TaskRun) -> TaskSpaceBinding:
+        """The triple a run is currently bound to."""
+        if not isinstance(run, TaskRun):
+            raise ValidationError(f"task space binding needs TaskRun, got {run!r}")
+        return cls(
+            agent_id=run.agent_id,
+            version=run.space_version,
+            content_hash=run.content_hash,
+        )
+
+
 class TaskRunState(str, Enum):
     """Lifecycle of one task run."""
 
@@ -250,7 +311,12 @@ class TaskRunState(str, Enum):
 
 
 class TaskEventKind(str, Enum):
-    """The kinds of event a task run records."""
+    """The kinds of event a task run records.
+
+    ``NOTE`` is the neutral kind: a fact worth recording that is neither a tool
+    call, a step attempt nor a lifecycle change. It never moves the run, so a
+    note cannot be used to smuggle a state change past the transitions.
+    """
 
     CREATED = "created"
     STARTED = "started"
@@ -263,6 +329,7 @@ class TaskEventKind(str, Enum):
     FAILED = "failed"
     CANCELLED = "cancelled"
     EXPIRED = "expired"
+    NOTE = "note"
 
 
 class TaskWaitKind(str, Enum):
@@ -498,7 +565,13 @@ class TaskExecutionManifest(TaskSpaceModel):
 
 
 class TaskRun(TaskSpaceModel):
-    """One immutable snapshot of a task run."""
+    """One immutable snapshot of a task run.
+
+    ``annotations`` holds the application's own run fields: the framework
+    validates their shape once, at construction, and never reads them. Like
+    every other binding field they are fixed at open and refused if a commit
+    changes them.
+    """
 
     run_id: UUID
     agent_id: str = Field(pattern=AGENT_ID_PATTERN)
@@ -507,6 +580,7 @@ class TaskRun(TaskSpaceModel):
     task_type_id: str = Field(pattern=TASK_TYPE_ID_PATTERN)
     subject: str = Field(min_length=1)
     parameters: dict[str, Any] = Field(default_factory=dict)
+    annotations: TaskRunAnnotations = Field(default_factory=TaskRunAnnotations)
     state: TaskRunState
     current_step_id: str | None = None
     created_at: AwareDatetime
@@ -593,7 +667,11 @@ class TaskRun(TaskSpaceModel):
 
 
 class TaskRunOpen(TaskSpaceModel):
-    """The store command that creates a pending run and its first event."""
+    """The store command that creates a pending run and its first event.
+
+    ``annotations`` is the application's own run metadata: typed, bounded and
+    opaque to the framework, copied onto the run unchanged by every store.
+    """
 
     agent_id: str = Field(pattern=AGENT_ID_PATTERN)
     space_version: StrictInt = Field(gt=0)
@@ -601,6 +679,7 @@ class TaskRunOpen(TaskSpaceModel):
     task_type_id: str = Field(pattern=TASK_TYPE_ID_PATTERN)
     subject: str = Field(min_length=1)
     parameters: dict[str, Any] = Field(default_factory=dict)
+    annotations: TaskRunAnnotations = Field(default_factory=TaskRunAnnotations)
     entry_step_id: str = Field(min_length=1)
     created_at: AwareDatetime
     expires_at: AwareDatetime
@@ -700,6 +779,28 @@ class TaskExpiredEventPayload(TaskEventPayload):
     expires_at: AwareDatetime
 
 
+class TaskNoteEventPayload(TaskEventPayload):
+    """A neutral recorded fact: a short code and a bounded one-line message.
+
+    ``code`` is the machine-readable half -- a short lowercase token an
+    application's own vocabulary defines -- and ``message`` is the bounded
+    human half. There is deliberately no field for a structured payload: a fact
+    that needs one is a typed event of its own, and a free-form dump is exactly
+    what this kind exists to replace.
+    """
+
+    kind: Literal[TaskEventKind.NOTE] = TaskEventKind.NOTE
+    code: str = Field(pattern=NOTE_CODE_PATTERN)
+    message: str = Field(default="", max_length=MAX_NOTE_MESSAGE_LENGTH)
+
+    @field_validator("message")
+    @classmethod
+    def _message_is_not_blank(cls, value: str) -> str:
+        if value and not value.strip():
+            raise ValueError("a note message must not be blank when given")
+        return value
+
+
 TASK_EVENT_PAYLOAD = Annotated[
     TaskCreatedEventPayload
     | TaskStartedEventPayload
@@ -711,7 +812,8 @@ TASK_EVENT_PAYLOAD = Annotated[
     | TaskCompletedEventPayload
     | TaskFailedEventPayload
     | TaskCancelledEventPayload
-    | TaskExpiredEventPayload,
+    | TaskExpiredEventPayload
+    | TaskNoteEventPayload,
     Field(discriminator="kind"),
 ]
 
@@ -766,10 +868,11 @@ class TaskRunStore(Protocol):
     """Synchronous persistence port for task runs and their event streams.
 
     Implementations enforce optimistic concurrency on ``revision``, keep the
-    immutable binding fields unchanged, assign contiguous event ``seq`` values
-    and step-record ``sequence`` values, reject duplicate ``(step_id, attempt)``
-    step records, and never mutate a terminal run except via :meth:`expire_due`
-    for overdue non-terminal runs.
+    immutable binding fields unchanged (including ``annotations``, which are
+    copied from the open command and never rewritten), assign contiguous event
+    ``seq`` values and step-record ``sequence`` values, reject duplicate
+    ``(step_id, attempt)`` step records, and never mutate a terminal run except
+    via :meth:`expire_due` for overdue non-terminal runs.
     """
 
     def open(self, request: TaskRunOpen) -> TaskRun: ...
