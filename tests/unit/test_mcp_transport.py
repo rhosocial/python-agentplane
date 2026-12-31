@@ -653,7 +653,11 @@ async def test_the_default_401_carries_the_discovery_challenge(default_app) -> N
 
     assert response.status_code == 401
     challenge = response.headers["www-authenticate"]
-    assert "invalid_token" in challenge
+    # A request without credentials gets a plain Bearer challenge next to the
+    # discovery pointer: ``invalid_token`` is for a token that was presented
+    # and rejected, and this request presented none.
+    assert challenge.startswith("Bearer")
+    assert "invalid_token" not in challenge
     assert "/.well-known/oauth-protected-resource" in challenge
 
 
