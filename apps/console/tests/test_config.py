@@ -1,9 +1,10 @@
 # apps/console/tests/test_config.py
 """The system configuration: the table, the secret codec and the typed store.
 
-Like ``test_org.py``, the store is exercised against a real SQLite schema
-instead of a fake, because the thing being tested is its use of the library's
-models and DDL.
+The store is exercised against a real PostgreSQL schema instead of a fake,
+because the thing being tested is its use of the library's models and the
+console's own deployment step. The database is the scenario's, created here and
+dropped when the module finishes.
 """
 
 from __future__ import annotations
@@ -21,17 +22,9 @@ from cryptography.fernet import Fernet
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 from pydantic_settings import BaseSettings, SettingsConfigDict  # noqa: E402
-from rhosocial.activerecord.backend.impl.sqlite.backend import (  # noqa: E402
-    AsyncSQLiteBackend,
+from rhosocial.activerecord.backend.impl.postgres.backend import (  # noqa: E402
+    AsyncPostgresBackend,
 )
-from rhosocial.activerecord.backend.impl.sqlite.config import (  # noqa: E402
-    SQLiteConnectionConfig,
-)
-from rhosocial.activerecord.backend.named_expression import (  # noqa: E402
-    resolve_named_expression,
-)
-from rhosocial.activerecord.backend.options import ExecutionOptions  # noqa: E402
-from rhosocial.activerecord.backend.schema import StatementType  # noqa: E402
 from rhosocial.agentplane_console.cli import ConsoleCommand  # noqa: E402
 from rhosocial.agentplane_console.config import (  # noqa: E402
     AsyncSystemSetting,
@@ -40,6 +33,7 @@ from rhosocial.agentplane_console.config import (  # noqa: E402
     SecretCodec,
     SecretUnavailableError,
 )
+from rhosocial.agentplane_console.schema import SchemaProvisioner  # noqa: E402
 from rhosocial.agentplane_console.settings import ConsoleSettings  # noqa: E402
 from rhosocial.user.audit.models import AsyncAuditLog  # noqa: E402
 
@@ -47,30 +41,58 @@ from rhosocial.user.audit.models import AsyncAuditLog  # noqa: E402
 from rhosocial.user.identity.models import AsyncUser  # noqa: E402, F401
 from rhosocial.user.schema import create_all_async, drop_all_async  # noqa: E402
 
-
-async def _apply_definition(backend: Any, name: str) -> None:
-    """Apply one of the console's SQLite schema definitions to *backend*.
-
-    The table's DDL is a named expression (``schema/sqlite.py``), the same one
-    the deployment applies; a test resolves that definition instead of spelling
-    the table a second time.
-    """
-    expression = resolve_named_expression(
-        f"rhosocial.agentplane_console.schema.sqlite.{name}", backend.dialect
-    )
-    sql, params = expression.to_sql()
-    await backend.execute(sql, params, options=ExecutionOptions(stmt_type=StatementType.DDL))
+from .support.postgres import (  # noqa: E402
+    DDL_OPTIONS,
+    PostgresScenario,
+    identifier,
+    scenario,
+)
 
 
-@pytest_asyncio.fixture
-async def backend(tmp_path: Path) -> AsyncIterator[Any]:
-    """A SQLite database with the identity schema and the console's table."""
-    config = SQLiteConnectionConfig(database=str(tmp_path / "console.db"))
-    await AsyncSystemSetting.configure(config, AsyncSQLiteBackend)
-    storage = AsyncSystemSetting.backend()
+@pytest.fixture(scope="module")
+def config_scenario() -> PostgresScenario:
+    """One scenario with a freshly created database for this module."""
+    current = scenario()
+    admin = current.server_backend()
+    admin.connect()
+    try:
+        admin.execute(
+            f"DROP DATABASE IF EXISTS {identifier(current.database)} WITH (FORCE)",
+            (),
+            options=DDL_OPTIONS,
+        )
+        admin.execute(
+            f"CREATE DATABASE {identifier(current.database)}",
+            (),
+            options=DDL_OPTIONS,
+        )
+    finally:
+        admin.disconnect()
+    try:
+        yield current
+    finally:
+        admin.connect()
+        try:
+            admin.execute(
+                f"DROP DATABASE IF EXISTS {identifier(current.database)} WITH (FORCE)",
+                (),
+                options=DDL_OPTIONS,
+            )
+        finally:
+            admin.disconnect()
+
+
+@pytest_asyncio.fixture(scope="module")
+async def backend(
+    config_scenario: PostgresScenario,
+) -> AsyncIterator[Any]:
+    """A database with the identity schema and the console's table deployed once."""
+    storage = config_scenario.backend()
+    await storage.connect()
+    await AsyncSystemSetting.configure(config_scenario.config(), AsyncPostgresBackend)
     AsyncAuditLog.__backend__ = storage
     await create_all_async(storage)
-    await _apply_definition(storage, "system_settings")
+    assert await SchemaProvisioner(storage).provision() is True
     try:
         yield storage
     finally:
@@ -84,9 +106,9 @@ def _codec() -> SecretCodec:
     return SecretCodec([Fernet.generate_key().decode("ascii")])
 
 
-async def test_the_named_definition_is_idempotent(backend: Any) -> None:
-    """SQLite's ``IF NOT EXISTS`` lets the deployment re-apply the table."""
-    await _apply_definition(backend, "system_settings")
+async def test_the_deployment_is_idempotent(backend: Any) -> None:
+    """A second deployment writes nothing: the introspector guard decides."""
+    assert await SchemaProvisioner(backend).provision() is False
 
     assert await AsyncSystemSetting.query().count() == 0
 
