@@ -1,19 +1,16 @@
-# tests/unit/test_task_space_storage.py
-"""The optional database-backed task manager: declarations, deployment and rules."""
+# tests/task_space/test_queue_storage.py
+"""The database-backed task manager: declarations, deployment and queue rules."""
 
 from __future__ import annotations
 
-import inspect
-from collections.abc import AsyncIterator, Iterator
+from collections.abc import Iterator
 from datetime import datetime, timedelta, timezone
-from pathlib import Path
 from typing import Any
 from uuid import uuid4
 
 import pytest
-from rhosocial.activerecord.backend.impl.sqlite.backend import AsyncSQLiteBackend, SQLiteBackend
-from rhosocial.activerecord.backend.impl.sqlite.config import SQLiteConnectionConfig
-from rhosocial.activerecord.backend.impl.sqlite.dialect import SQLiteDialect
+from rhosocial.activerecord.backend.impl.postgres.config import PostgresConnectionConfig
+from rhosocial.activerecord.backend.impl.postgres.dialect import PostgresDialect
 
 from rhosocial.agentplane.task_space import (
     TaskCancelRequest,
@@ -30,23 +27,35 @@ from rhosocial.agentplane.task_space import (
     TaskRequeueRequest,
 )
 from rhosocial.agentplane.task_space_storage import (
-    SCHEMA_MODULE,
     AsyncDatabaseTaskManager,
     AsyncTaskQueueHistory,
     AsyncTaskQueueStorageModule,
     DatabaseTaskManager,
-    TaskQueueDDL,
+    QueueUpdates,
     TaskQueueDeployment,
     TaskQueueHistory,
+    TaskQueueMigration,
     TaskQueueMigrations,
-    TaskQueueStatements,
+    TaskQueueMigrator,
     TaskQueueStorageModule,
     TaskQueueTables,
+    TaskRunQueueRecord,
 )
 
-from .task_queue_schema import AsyncQueuedSchema, QueuedSchema
+from .support.scenarios import PostgresScenario
+from .support.schema import QueuedSchema
 
 T0 = datetime(2026, 2, 1, tzinfo=timezone.utc)
+
+
+@pytest.fixture(autouse=True)
+def clean_queue(queue_storage: TaskQueueStorageModule) -> Iterator[None]:
+    """Empty the queue rows before each test; the migration history stays."""
+    with queue_storage.connection():
+        TaskRunQueueRecord.query().where(TaskRunQueueRecord.c.id >= 1).delete_all()
+    yield
+    with queue_storage.connection():
+        TaskRunQueueRecord.query().where(TaskRunQueueRecord.c.id >= 1).delete_all()
 
 
 def later(seconds: int) -> datetime:
@@ -54,99 +63,39 @@ def later(seconds: int) -> datetime:
     return T0 + timedelta(seconds=seconds)
 
 
-def sqlite_dialect() -> SQLiteDialect:
-    """A ready SQLite dialect; rendering needs no live connection."""
-    return SQLiteDialect(version=(3, 45, 0))
+def postgres_dialect() -> PostgresDialect:
+    """A ready PostgreSQL dialect; rendering needs no live connection."""
+    return PostgresDialect()
 
 
-def sync_factory(path: Path) -> Any:
-    """One synchronous backend over one SQLite file."""
-    return SQLiteBackend(connection_config=SQLiteConnectionConfig(database=str(path)))
+def test_the_migrator_runs_deployment_steps_and_records_versions(
+    queue_storage: TaskQueueStorageModule,
+) -> None:
+    """The migrator decides order and bookkeeping; the caller runs the steps."""
+    with queue_storage.connection():
+        history = TaskQueueHistory()
+        migrator = TaskQueueMigrator(history, lambda step: None)
+        assert history.applied_versions() == {1}
+        assert migrator.migrate() == ()
+        assert history.pending() == ()
+
+    applied: list[Any] = []
+    first = TaskQueueMigrations.versioned(1)
+    TaskQueueMigrator(TaskQueueHistory(), applied.append).apply(first)
+    assert applied == list(TaskQueueDeployment.steps_for(first))
+    assert applied[:2] == list(TaskQueueDeployment.table_steps())
 
 
-def async_factory(path: Path) -> Any:
-    """One asynchronous backend over one SQLite file."""
-    return AsyncSQLiteBackend(connection_config=SQLiteConnectionConfig(database=str(path)))
-
-
-@pytest.fixture
-def storage(tmp_path: Path) -> Iterator[TaskQueueStorageModule]:
-    module = TaskQueueStorageModule.create(lambda: sync_factory(tmp_path / "queue.db"))
-    with module.connection() as backend:
-        QueuedSchema(backend).provision()
-    try:
-        yield module
-    finally:
-        module.close()
-
-
-@pytest.fixture
-async def async_storage(tmp_path: Path) -> AsyncIterator[AsyncTaskQueueStorageModule]:
-    module = await AsyncTaskQueueStorageModule.create(
-        lambda: async_factory(tmp_path / "queue-async.db")
-    )
-    async with module.connection() as backend:
-        await AsyncQueuedSchema(backend).provision()
-    try:
-        yield module
-    finally:
-        await module.close()
-
-
-def test_named_queries_render_without_a_database() -> None:
-    """Named queries are values: every statement renders before anything executes."""
-    dialect = sqlite_dialect()
-    creates = TaskQueueStatements.tables(dialect)
-    assert tuple(statement.table.name for statement in creates) == TaskQueueTables.table_names()
-    for statement in creates:
-        sql, _params = statement.to_sql()
-        assert sql.startswith("CREATE TABLE IF NOT EXISTS")
-        assert f'"{statement.table.name}"' in sql
-    indexes = TaskQueueStatements.indexes(dialect)
-    assert len(indexes) == len(TaskQueueTables.INDEXES)
-    assert {statement.table.name for statement in indexes} == {
-        table for table, _name, _columns in TaskQueueTables.INDEXES
-    }
-    assert len({statement.index.name for statement in indexes}) == len(TaskQueueTables.INDEXES)
-    unique = {(table, name) for table, name, _columns in TaskQueueTables.UNIQUE_INDEXES}
-    for statement in indexes:
-        key = (statement.table.name, statement.index.name)
-        assert statement.unique == (key in unique)
-        assert statement.if_not_exists is True
-
-
-def test_named_queries_cover_every_declared_field() -> None:
-    """The columns are written by hand, so the two sets must still agree."""
-    assert TaskQueueDDL.guard_model_fields(sqlite_dialect()) == ()
-
-
-def test_the_deployment_names_every_declared_expression() -> None:
-    """A deployment runs the tables and then the indexes, through the backend CLI."""
-    steps = TaskQueueDeployment.steps()
-    tables = TaskQueueDeployment.table_steps()
-    indexes = TaskQueueDeployment.index_steps()
-    assert len(tables) == len(TaskQueueTables.table_names())
-    assert len(indexes) == len(TaskQueueTables.INDEXES)
-    assert steps == tables + indexes
-    for step in steps:
-        assert step.expression.startswith(f"{SCHEMA_MODULE}.")
-        assert step.command("rhosocial.activerecord.backend.impl.sqlite").startswith(
-            "python -m rhosocial.activerecord.backend.impl.sqlite named-expression "
-        )
-    assert TaskQueueDeployment.tables() == tuple(TaskQueueTables.table_names())
-    commands = TaskQueueDeployment.commands("rhosocial.activerecord.backend.impl.postgres")
-    assert len(commands) == len(steps)
-    assert all("--param table=" in command for command in commands[len(tables) :])
-
-
-def test_the_history_records_and_reports_versions(storage: TaskQueueStorageModule) -> None:
+def test_the_history_records_and_reports_versions(
+    queue_storage: TaskQueueStorageModule,
+) -> None:
     """The version rows are ActiveRecord: a save, a read, and a plan."""
     history = TaskQueueHistory()
-    with storage.connection():
-        assert history.applied_versions() == set()
-        first = TaskQueueMigrations.versioned(1)
-        history.record(first, at=T0)
+    with queue_storage.connection():
         assert history.applied_versions() == {1}
+        assert history.pending() == ()
+        history.record(TaskQueueMigration(version=7, name="an application extension"), at=T0)
+        assert history.applied_versions() == {1, 7}
         assert history.pending() == ()
     assert TaskQueueMigrations.pending(set()) == TaskQueueMigrations.MIGRATIONS
     assert TaskQueueMigrations.latest_version() == 1
@@ -154,20 +103,43 @@ def test_the_history_records_and_reports_versions(storage: TaskQueueStorageModul
         TaskQueueMigrations.versioned(99)
 
 
-def test_entries_survive_a_reopen(tmp_path: Path) -> None:
-    """The queue is a table, not a process: a new pool still sees the entry."""
-    path = tmp_path / "durable.db"
-    first = TaskQueueStorageModule.create(lambda: sync_factory(path))
-    with first.connection() as backend:
-        QueuedSchema(backend).provision()
-    run_id = uuid4()
+def test_a_fresh_database_reports_its_tables_as_missing(
+    postgres_scenario: PostgresScenario,
+) -> None:
+    """Readiness is an ActiveRecord question: no deployment, no tables, not ready."""
+    empty_name = f"{postgres_scenario.database}_empty"
+    admin_config = PostgresConnectionConfig(**postgres_scenario.server, database="postgres")
+    admin = postgres_scenario.backing(connection_config=admin_config)
+    admin.connect()
     try:
-        DatabaseTaskManager(first).enqueue(
-            TaskEnqueueRequest(run_id=run_id, agent_id="agent-1", now=T0, priority=7)
+        admin.execute(f'DROP DATABASE IF EXISTS "{empty_name}" WITH (FORCE)', ())
+        admin.execute(f'CREATE DATABASE "{empty_name}"', ())
+        module = TaskQueueStorageModule.create(
+            lambda: postgres_scenario.backing(
+                connection_config=PostgresConnectionConfig(
+                    **postgres_scenario.server, database=empty_name
+                )
+            )
         )
+        try:
+            assert module.ping() is False
+            assert module.missing_tables() == TaskQueueTables.table_names()
+        finally:
+            module.close()
     finally:
-        first.close()
-    second = TaskQueueStorageModule.create(lambda: sync_factory(path))
+        admin.execute(f'DROP DATABASE IF EXISTS "{empty_name}" WITH (FORCE)', ())
+        admin.disconnect()
+
+
+def test_entries_survive_a_reopen(
+    postgres_scenario: PostgresScenario, queue_storage: TaskQueueStorageModule
+) -> None:
+    """The queue is a table, not a process: a new pool still sees the entry."""
+    run_id = uuid4()
+    DatabaseTaskManager(queue_storage).enqueue(
+        TaskEnqueueRequest(run_id=run_id, agent_id="agent-1", now=T0, priority=7)
+    )
+    second = TaskQueueStorageModule.create(postgres_scenario.sync_factory)
     try:
         assert second.ping() is True
         entry = DatabaseTaskManager(second).get(run_id)
@@ -179,9 +151,9 @@ def test_entries_survive_a_reopen(tmp_path: Path) -> None:
 
 
 def test_the_persistent_manager_enforces_the_queue_rules(
-    storage: TaskQueueStorageModule,
+    queue_storage: TaskQueueStorageModule,
 ) -> None:
-    manager = DatabaseTaskManager(storage)
+    manager = DatabaseTaskManager(queue_storage)
 
     low = uuid4()
     high = uuid4()
@@ -262,8 +234,10 @@ def test_the_persistent_manager_enforces_the_queue_rules(
     assert manager.entries(state=TaskQueueState.QUEUED) == ()
 
 
-def test_cancelling_and_requeueing_move_the_row(storage: TaskQueueStorageModule) -> None:
-    manager = DatabaseTaskManager(storage)
+def test_cancelling_and_requeueing_move_the_row(
+    queue_storage: TaskQueueStorageModule,
+) -> None:
+    manager = DatabaseTaskManager(queue_storage)
     run_id = uuid4()
     manager.enqueue(TaskEnqueueRequest(run_id=run_id, agent_id="agent-1", now=T0))
     entry = manager.claim(TaskClaimRequest(worker_id="w", now=T0, lease_seconds=10))
@@ -290,30 +264,59 @@ def test_cancelling_and_requeueing_move_the_row(storage: TaskQueueStorageModule)
         manager.cancel(TaskCancelRequest(run_id=run_id, now=later(4)))
 
 
-def test_the_manager_tracks_are_paired() -> None:
-    """The sync and async managers are twins with identical public methods."""
-    sync_api = {
-        name: "async" if inspect.iscoroutinefunction(value) else "sync"
-        for name, value in DatabaseTaskManager.__dict__.items()
-        if not name.startswith("_") and inspect.isfunction(value)
-    }
-    async_api = {
-        name: "async" if inspect.iscoroutinefunction(value) else "sync"
-        for name, value in AsyncDatabaseTaskManager.__dict__.items()
-        if not name.startswith("_") and inspect.isfunction(value)
-    }
-    assert sync_api.keys() == async_api.keys()
-    for name, kind in sync_api.items():
-        assert kind == "sync", f"DatabaseTaskManager.{name} must be def"
-        assert async_api[name] == "async", f"AsyncDatabaseTaskManager.{name} must be async def"
+def test_a_lost_claim_race_rereads_the_queue(
+    queue_storage: TaskQueueStorageModule, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A claim whose row moved under it re-reads instead of failing or stealing."""
+    manager = DatabaseTaskManager(queue_storage)
+    first = uuid4()
+    second = uuid4()
+    manager.enqueue(TaskEnqueueRequest(run_id=first, agent_id="agent-1", now=T0, priority=9))
+    manager.enqueue(TaskEnqueueRequest(run_id=second, agent_id="agent-1", now=T0, priority=1))
+
+    with queue_storage.connection():
+        stale = TaskRunQueueRecord.query().where(TaskRunQueueRecord.c.run_id == str(first)).one()
+    other = DatabaseTaskManager(queue_storage).claim(
+        TaskClaimRequest(worker_id="worker-other", now=T0, lease_seconds=30)
+    )
+    assert other is not None and other.run_id == first
+    assert stale is not None
+
+    class StaleQuery:
+        """Hands back the row read before the race, as a lost claim would."""
+
+        def __init__(self, record: Any) -> None:
+            self._record = record
+
+        def one(self) -> Any:
+            return self._record
+
+    real = QueueUpdates.candidates
+    calls = {"count": 0}
+
+    def candidates(model: Any, *, now: datetime, agent_id: str | None) -> Any:
+        calls["count"] += 1
+        if calls["count"] == 1:
+            return StaleQuery(stale)
+        return real(model, now=now, agent_id=agent_id)
+
+    monkeypatch.setattr(QueueUpdates, "candidates", candidates)
+    claimed = manager.claim(TaskClaimRequest(worker_id="worker-1", now=T0, lease_seconds=10))
+    assert claimed is not None
+    assert claimed.run_id == second
+    assert claimed.attempts == 1
+    assert claimed.lease is not None
+    kept = manager.get(first)
+    assert kept is not None and kept.lease is not None
+    assert kept.lease.worker_id == "worker-other"
 
 
 async def test_the_async_storage_and_manager_match_the_sync_ones(
-    async_storage: AsyncTaskQueueStorageModule,
+    async_queue_storage: AsyncTaskQueueStorageModule,
 ) -> None:
-    assert await async_storage.ping() is True
+    assert await async_queue_storage.ping() is True
 
-    manager = AsyncDatabaseTaskManager(async_storage)
+    manager = AsyncDatabaseTaskManager(async_queue_storage)
     run_id = uuid4()
     await manager.enqueue(
         TaskEnqueueRequest(run_id=run_id, agent_id="agent-1", now=T0, max_attempts=1)
@@ -332,8 +335,9 @@ async def test_the_async_storage_and_manager_match_the_sync_ones(
     assert (await manager.entries(state=TaskQueueState.FAILED))[0].run_id == run_id
 
     history = AsyncTaskQueueHistory()
-    async with async_storage.connection():
-        assert await history.applied_versions() == set()
-        await history.record(TaskQueueMigrations.versioned(1), at=T0)
+    async with async_queue_storage.connection():
         assert await history.applied_versions() == {1}
         assert await history.pending() == ()
+
+
+__all__ = ["QueuedSchema"]

@@ -25,8 +25,8 @@ from datetime import datetime, timedelta
 from typing import Any
 from uuid import UUID
 
-from ..errors import StorageUnavailable
-from ..task_space.manager import (
+from ....errors import StorageUnavailable
+from ....task_space.manager import (
     TaskCancelRequest,
     TaskClaimRequest,
     TaskCompleteRequest,

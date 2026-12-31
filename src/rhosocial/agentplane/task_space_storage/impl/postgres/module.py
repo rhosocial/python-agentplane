@@ -26,9 +26,11 @@ from collections.abc import Callable
 from contextlib import AbstractAsyncContextManager, AbstractContextManager
 from typing import Any
 
+from rhosocial.activerecord.backend.errors import QueryError
 from rhosocial.activerecord.connection.pool import AsyncBackendPool, BackendPool, PoolConfig
 
 from .records import AsyncTaskRunQueueRecord, TaskRunQueueRecord
+from .schema import TaskQueueTables
 
 #: How long a caller waits for a pooled connection before failing.
 DEFAULT_ACQUIRE_TIMEOUT_SECONDS = 30.0
@@ -80,12 +82,33 @@ class TaskQueueStorageModule:
     def ping(self, timeout_seconds: float = 2.0) -> bool:
         """Answer readiness with one ActiveRecord round trip."""
         try:
-            with self.connection():
-                query: Any = TaskRunQueueRecord.query().limit(1)
-                query.all()
+            self.probe()
         except Exception:  # noqa: BLE001 - readiness is a boolean, never a stack trace
             return False
         return True
+
+    def probe(self) -> None:
+        """One queue read; raises when the database or the table is unusable."""
+        with self.connection():
+            query: Any = TaskRunQueueRecord.query().limit(1)
+            query.all()
+
+    def missing_tables(self) -> tuple[str, ...]:
+        """The tables a deployment has not created yet, asked through the models.
+
+        A failed probe means "not ready" rather than "absent": an absent table,
+        a lost connection and a permission refusal all answer the same way, and
+        every one of them needs the same response -- run the deployment step.
+        """
+        missing: list[str] = []
+        with self.connection():
+            for model in TaskQueueTables.MODELS:
+                try:
+                    query: Any = model.query().limit(1)
+                    query.all()
+                except QueryError:
+                    missing.append(model.table_name())
+        return tuple(missing)
 
     def close(self) -> None:
         """Close the source when this module built it; an injected pool stays open."""
@@ -146,9 +169,22 @@ class AsyncTaskQueueStorageModule:
         return True
 
     async def probe(self) -> None:
+        """One queue read; raises when the database or the table is unusable."""
         async with self.connection():
             query: Any = AsyncTaskRunQueueRecord.query().limit(1)
             await query.all()
+
+    async def missing_tables(self) -> tuple[str, ...]:
+        """The tables a deployment has not created yet, asked through the models."""
+        missing: list[str] = []
+        async with self.connection():
+            for model in TaskQueueTables.ASYNC_MODELS:
+                try:
+                    query: Any = model.query().limit(1)
+                    await query.all()
+                except QueryError:
+                    missing.append(model.table_name())
+        return tuple(missing)
 
     async def close(self) -> None:
         """Close the source when this module built it; an injected pool stays open."""

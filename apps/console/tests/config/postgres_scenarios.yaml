@@ -1,0 +1,17 @@
+# apps/console/tests/config/postgres_scenarios.yaml
+#
+# The PostgreSQL scenarios the console tests run against.
+#
+# The console targets PostgreSQL only; a scenario describes a *server*, and the
+# tests create the database they own on it. Values support ``${ENV_VAR}``
+# expansion so a CI job can keep credentials out of the file.
+#
+# Override the path with ``CONSOLE_POSTGRES_SCENARIOS_CONFIG_PATH``.
+
+scenarios:
+  postgres_default:
+    host: "127.0.0.1"
+    port: 5432
+    username: "root"
+    password: "password"
+    sslmode: "disable"

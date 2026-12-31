@@ -7,25 +7,25 @@ The DDL therefore lives in named-query modules -- plain ``dialect``-first
 functions that return typed statements built on the dialect they are handed --
 one module per backend:
 
-- :mod:`rhosocial.agentplane_console.schema.postgres` -- the deployment.
-- :mod:`rhosocial.agentplane_console.schema.sqlite` -- tests and local runs.
+- :mod:`rhosocial.agentplane_console.schema.impl.postgres` -- the deployment.
+
+The console targets PostgreSQL only. A second database is a sibling module under
+``schema/impl`` (``impl/<backend>.py``), never an edit of the PostgreSQL one.
 
 Applying them is the backend CLI's job::
 
     python -m rhosocial.activerecord.backend.impl.postgres named-expression \
-        rhosocial.agentplane_console.schema.postgres.system_settings \
+        rhosocial.agentplane_console.schema.impl.postgres.system_settings \
         <connection arguments>
 
 The deployment runs that through ``agentplane-console db init`` instead, so a
 second deploy is a no-op: PostgreSQL's dialect refuses ``CREATE TABLE IF NOT
 EXISTS``, and the console-owned step asks the introspector before it writes.
 
-Tests resolve the same definitions programmatically (``resolve_named_expression``
-plus a backend execute), so the table is spelled once and every backend keeps
-its own spelling of it: the PostgreSQL module uses ``SERIAL``, the SQLite one
-``INTEGER PRIMARY KEY AUTOINCREMENT`` and ``IF NOT EXISTS``. A capability a
-backend cannot express is left out of that backend's module and reported, never
-papered over by a shared helper.
+Tests resolve the same definitions programmatically against the PostgreSQL
+scenario (``resolve_named_expression`` plus a backend execute), so the table is
+spelled once. A capability a backend cannot express is left out of that
+backend's module and reported, never papered over by a shared helper.
 
 The console owns only ``system_settings``. The identity schema
 (``rhosocial.user``) belongs to the identity application, which publishes its
@@ -51,8 +51,7 @@ class SchemaModules:
     """
 
     BY_DIALECT = {
-        "postgres": "rhosocial.agentplane_console.schema.postgres",
-        "sqlite": "rhosocial.agentplane_console.schema.sqlite",
+        "postgres": "rhosocial.agentplane_console.schema.impl.postgres",
     }
 
     @classmethod

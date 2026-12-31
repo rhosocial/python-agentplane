@@ -1,11 +1,14 @@
 # apps/console/tests/test_schema_provisioning.py
-"""The console's deployment step: create ``system_settings`` once.
+"""The console's deployment step: create ``system_settings`` once, on PostgreSQL.
 
-The console owns exactly one table, and PostgreSQL refuses ``CREATE TABLE IF
-NOT EXISTS``, so the idempotency has to live in the provisioning step rather
-than in the clause. These tests run that step on SQLite, whose dialect does
-spell ``IF NOT EXISTS``: the introspector guard must answer the same way on
-both, so a second run writes nothing.
+The console targets PostgreSQL only, so these tests run against the scenario in
+``tests/config/postgres_scenarios.yaml``. The database is created here and
+dropped when the session ends; each test starts with the table absent, because
+the provisioning step is exactly "create it when it is not there".
+
+PostgreSQL refuses ``CREATE TABLE IF NOT EXISTS``, so the idempotency lives in
+the provisioning step (an introspector guard), not in the clause: a second run
+answers "already present" and writes nothing.
 """
 
 from __future__ import annotations
@@ -20,30 +23,72 @@ import pytest_asyncio
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
-from rhosocial.activerecord.backend.impl.sqlite.backend import (  # noqa: E402
-    AsyncSQLiteBackend,
-)
 from rhosocial.agentplane_console.schema import (  # noqa: E402
     SchemaModules,
     SchemaProvisioner,
 )
 
+from .support.postgres import (  # noqa: E402
+    DDL_OPTIONS,  # noqa: E402
+    PostgresScenario,
+    identifier,
+    scenario,
+)
+
+
+@pytest.fixture(scope="session")
+def postgres_scenario() -> PostgresScenario:
+    """One scenario with a freshly created console database."""
+    current = scenario()
+    admin = current.server_backend()
+    admin.connect()
+    try:
+        admin.execute(
+            f"DROP DATABASE IF EXISTS {identifier(current.database)} WITH (FORCE)",
+            (),
+            options=DDL_OPTIONS,
+        )
+        admin.execute(
+            f"CREATE DATABASE {identifier(current.database)}",
+            (),
+            options=DDL_OPTIONS,
+        )
+    finally:
+        admin.disconnect()
+    try:
+        yield current
+    finally:
+        admin.connect()
+        try:
+            admin.execute(
+                f"DROP DATABASE IF EXISTS {identifier(current.database)} WITH (FORCE)",
+                (),
+                options=DDL_OPTIONS,
+            )
+        finally:
+            admin.disconnect()
+
 
 @pytest_asyncio.fixture
-async def backend(tmp_path: Path) -> AsyncIterator[Any]:
-    """An empty SQLite database with nothing provisioned yet."""
-    storage = AsyncSQLiteBackend(database=str(tmp_path / "console.db"))
+async def backend(postgres_scenario: PostgresScenario) -> AsyncIterator[Any]:
+    """A connected PostgreSQL backend with the console table absent."""
+    storage = postgres_scenario.backend()
     await storage.connect()
     try:
+        await storage.execute(
+            f"DROP TABLE IF EXISTS {identifier('system_settings')}",
+            (),
+            options=DDL_OPTIONS,
+        )
+        storage.introspector.clear_cache()
         yield storage
     finally:
         await storage.disconnect()
 
 
 class TestSchemaModules:
-    def test_each_backend_keeps_its_own_module(self) -> None:
-        assert SchemaModules.BY_DIALECT["postgres"].endswith("schema.postgres")
-        assert SchemaModules.BY_DIALECT["sqlite"].endswith("schema.sqlite")
+    def test_the_console_has_a_postgres_module(self) -> None:
+        assert SchemaModules.BY_DIALECT["postgres"].endswith("schema.impl.postgres")
 
     def test_a_dialect_without_a_module_is_refused(self) -> None:
         class Unknown:

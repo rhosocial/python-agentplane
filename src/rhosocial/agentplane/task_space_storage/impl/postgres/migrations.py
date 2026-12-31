@@ -25,9 +25,12 @@ that adds its own extensions writes another migration list next to this one.
 
 from __future__ import annotations
 
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Any
+
+from rhosocial.activerecord.backend.errors import QueryError
 
 from .records import AsyncTaskQueueMigrationRecord, QueueTimes, TaskQueueMigrationRecord
 from .schema import HISTORY_TABLE, QUEUE_TABLE, TaskQueueDDL, TaskQueueTables
@@ -36,20 +39,22 @@ from .schema import HISTORY_TABLE, QUEUE_TABLE, TaskQueueDDL, TaskQueueTables
 AddedColumn = tuple[str, str]
 
 #: The module a deployment resolves named queries from.
-SCHEMA_MODULE = "rhosocial.agentplane.task_space_storage.schema"
+SCHEMA_MODULE = "rhosocial.agentplane.task_space_storage.impl.postgres.schema"
 
 
 @dataclass(frozen=True)
 class TaskQueueMigration:
     """One append-only schema step.
 
-    ``add_columns`` names the columns a step adds to a table that already
-    exists; the migrator answers them from the table's named query, so the
-    column topologies cannot drift.
+    ``tables`` names the tables this step creates (the declarations carry
+    ``IF NOT EXISTS``, so a repeated run is a no-op); ``add_columns`` names
+    columns a step adds to a table that already exists. The deployment answers
+    both from the table's named query, so the topologies cannot drift.
     """
 
     version: int
     name: str
+    tables: tuple[str, ...] = ()
     add_columns: tuple[AddedColumn, ...] = ()
 
 
@@ -60,6 +65,7 @@ class TaskQueueMigrations:
         TaskQueueMigration(
             version=1,
             name="task run queue and its migration history",
+            tables=(QUEUE_TABLE, HISTORY_TABLE),
         ),
     )
 
@@ -151,6 +157,27 @@ class TaskQueueDeployment:
         return cls.table_steps() + cls.index_steps()
 
     @classmethod
+    def steps_for(cls, migration: TaskQueueMigration) -> tuple[TaskQueueSchemaStep, ...]:
+        """The steps one migration run applies, in dependency order.
+
+        Tables it creates, columns it adds, then the indexes (which are
+        idempotent on every run). A migration that only adds a column therefore
+        renders just that ``ALTER`` plus the index checks.
+        """
+        steps: list[TaskQueueSchemaStep] = []
+        for table in migration.tables:
+            query = TaskQueueDDL.CREATE[table]
+            steps.append(TaskQueueSchemaStep(f"{SCHEMA_MODULE}.{query.__name__}"))
+        for table, column in migration.add_columns:
+            steps.append(
+                TaskQueueSchemaStep(
+                    f"{SCHEMA_MODULE}.add_task_queue_column",
+                    (("table", table), ("column", column)),
+                )
+            )
+        return tuple(steps) + cls.index_steps()
+
+    @classmethod
     def commands(cls, backend_module: str) -> tuple[str, ...]:
         """The CLI lines for one backend's named-expression command."""
         return tuple(step.command(backend_module) for step in cls.steps())
@@ -161,28 +188,12 @@ class TaskQueueDeployment:
         return (QUEUE_TABLE, HISTORY_TABLE)
 
 
-class TaskQueueHistory:
-    """The applied-migration rows, read and written through the record model."""
-
-    def applied_versions(self) -> set[int]:
-        """Versions already recorded in this database's history table."""
-        rows: Any = TaskQueueMigrationRecord.query().all()
-        return {int(row.version) for row in rows}
-
-    def pending(self) -> tuple[TaskQueueMigration, ...]:
-        """Steps this database has not recorded yet."""
-        return TaskQueueMigrations.pending(self.applied_versions())
-
-    def record(self, migration: TaskQueueMigration, *, at: datetime | None = None) -> None:
-        """Append one applied step to the history."""
-        record: Any = TaskQueueMigrationRecord(**self.record_fields(migration, at=at))
-        record.save()
+class MigrationRows:
+    """The columns of one applied-migration row, shared by both history twins."""
 
     @staticmethod
-    def record_fields(
-        migration: TaskQueueMigration, *, at: datetime | None = None
-    ) -> dict[str, Any]:
-        """The columns of one applied-migration row."""
+    def fields(migration: TaskQueueMigration, *, at: datetime | None = None) -> dict[str, Any]:
+        """The row a history insertion writes."""
         moment = at if at is not None else datetime.now(timezone.utc)
         return {
             "version": migration.version,
@@ -191,12 +202,45 @@ class TaskQueueHistory:
         }
 
 
+class TaskQueueHistory:
+    """The applied-migration rows, read and written through the record model."""
+
+    def applied_versions(self) -> set[int]:
+        """Versions already recorded in this database's history table.
+
+        A database that has never migrated has no history table; reading it
+        answers "nothing applied" rather than failing, which is exactly what
+        the migrator needs to plan its first run.
+        """
+        try:
+            rows: Any = TaskQueueMigrationRecord.query().all()
+        except QueryError:
+            return set()
+        return {int(row.version) for row in rows}
+
+    def pending(self) -> tuple[TaskQueueMigration, ...]:
+        """Steps this database has not recorded yet."""
+        return TaskQueueMigrations.pending(self.applied_versions())
+
+    def record(self, migration: TaskQueueMigration, *, at: datetime | None = None) -> None:
+        """Append one applied step to the history."""
+        record: Any = TaskQueueMigrationRecord(**MigrationRows.fields(migration, at=at))
+        record.save()
+
+
 class AsyncTaskQueueHistory:
     """The applied-migration rows, asynchronously; same methods as the sync twin."""
 
     async def applied_versions(self) -> set[int]:
-        """Versions already recorded in this database's history table."""
-        rows: Any = await AsyncTaskQueueMigrationRecord.query().all()
+        """Versions already recorded in this database's history table.
+
+        A database that has never migrated has no history table; reading it
+        answers "nothing applied" rather than failing.
+        """
+        try:
+            rows: Any = await AsyncTaskQueueMigrationRecord.query().all()
+        except QueryError:
+            return set()
         return {int(row.version) for row in rows}
 
     async def pending(self) -> tuple[TaskQueueMigration, ...]:
@@ -205,19 +249,94 @@ class AsyncTaskQueueHistory:
 
     async def record(self, migration: TaskQueueMigration, *, at: datetime | None = None) -> None:
         """Append one applied step to the history."""
-        record: Any = AsyncTaskQueueMigrationRecord(
-            **TaskQueueHistory.record_fields(migration, at=at)
-        )
+        record: Any = AsyncTaskQueueMigrationRecord(**MigrationRows.fields(migration, at=at))
         await record.save()
+
+
+class TaskQueueMigrator:
+    """Run the pending deployment steps, recording versions through ActiveRecord.
+
+    The runner is the deployment seam: it receives one
+    :class:`TaskQueueSchemaStep` and applies it -- the backend CLI in a
+    deployment, the named-expression resolver in a test. This object decides
+    order and bookkeeping only; it never renders or executes a statement.
+    """
+
+    def __init__(
+        self,
+        history: TaskQueueHistory,
+        run_step: Callable[[TaskQueueSchemaStep], None],
+    ) -> None:
+        self._history = history
+        self._run_step = run_step
+
+    @property
+    def history(self) -> TaskQueueHistory:
+        return self._history
+
+    def pending(self) -> tuple[TaskQueueMigration, ...]:
+        """Steps this database has not recorded yet."""
+        return self._history.pending()
+
+    def apply(self, migration: TaskQueueMigration) -> None:
+        """Apply one migration's steps, in order."""
+        for step in TaskQueueDeployment.steps_for(migration):
+            self._run_step(step)
+
+    def migrate(self) -> tuple[int, ...]:
+        """Apply every pending migration in order; return the versions applied."""
+        applied_now: list[int] = []
+        for migration in self.pending():
+            self.apply(migration)
+            self._history.record(migration)
+            applied_now.append(migration.version)
+        return tuple(applied_now)
+
+
+class AsyncTaskQueueMigrator:
+    """Run pending deployment steps asynchronously; same methods as the sync twin."""
+
+    def __init__(
+        self,
+        history: AsyncTaskQueueHistory,
+        run_step: Callable[[TaskQueueSchemaStep], Awaitable[None]],
+    ) -> None:
+        self._history = history
+        self._run_step = run_step
+
+    @property
+    def history(self) -> AsyncTaskQueueHistory:
+        return self._history
+
+    async def pending(self) -> tuple[TaskQueueMigration, ...]:
+        """Steps this database has not recorded yet."""
+        return await self._history.pending()
+
+    async def apply(self, migration: TaskQueueMigration) -> None:
+        """Apply one migration's steps, in order."""
+        for step in TaskQueueDeployment.steps_for(migration):
+            await self._run_step(step)
+
+    async def migrate(self) -> tuple[int, ...]:
+        """Apply every pending migration in order; return the versions applied."""
+        applied_now: list[int] = []
+        for migration in await self.pending():
+            await self.apply(migration)
+            await self._history.record(migration)
+            applied_now.append(migration.version)
+        return tuple(applied_now)
 
 
 __all__ = [
     "SCHEMA_MODULE",
     "AddedColumn",
     "AsyncTaskQueueHistory",
+    "AsyncTaskQueueMigrator",
+    "MigrationRows",
     "TaskQueueDeployment",
     "TaskQueueHistory",
     "TaskQueueMigration",
     "TaskQueueMigrations",
+    "TaskQueueMigrator",
     "TaskQueueSchemaStep",
 ]

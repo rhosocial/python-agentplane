@@ -1,4 +1,4 @@
-# apps/console/src/rhosocial/agentplane_console/schema/postgres.py
+# apps/console/src/rhosocial/agentplane_console/schema/impl/postgres.py
 
 """The console's ``system_settings`` table, spelled for PostgreSQL.
 
@@ -8,7 +8,7 @@ it. Nothing here derives from an ActiveRecord declaration and nothing here
 executes: ``--dry-run`` prints the SQL, ``--force`` applies it.
 
     python -m rhosocial.activerecord.backend.impl.postgres named-expression \
-        rhosocial.agentplane_console.schema.postgres.system_settings \
+        rhosocial.agentplane_console.schema.impl.postgres.system_settings \
         --force <connection arguments>
 
 The columns must stay in step with ``AsyncSystemSetting`` in ``config.py``.
