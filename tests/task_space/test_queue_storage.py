@@ -12,21 +12,7 @@ import pytest
 from rhosocial.activerecord.backend.impl.postgres.config import PostgresConnectionConfig
 from rhosocial.activerecord.backend.impl.postgres.dialect import PostgresDialect
 
-from rhosocial.agentplane.task_space import (
-    TaskCancelRequest,
-    TaskClaimRequest,
-    TaskCompleteRequest,
-    TaskEnqueueRequest,
-    TaskFailRequest,
-    TaskHeartbeatRequest,
-    TaskLeaseLost,
-    TaskQueueConflict,
-    TaskQueueEntryNotFound,
-    TaskQueueState,
-    TaskReclaimRequest,
-    TaskRequeueRequest,
-)
-from rhosocial.agentplane.task_space_storage import (
+from rhosocial.agentplane.models.task_space import (
     AsyncDatabaseTaskManager,
     AsyncTaskQueueHistory,
     AsyncTaskQueueStorageModule,
@@ -41,6 +27,20 @@ from rhosocial.agentplane.task_space_storage import (
     TaskQueueStorageModule,
     TaskQueueTables,
     TaskRunQueueRecord,
+)
+from rhosocial.agentplane.task_space import (
+    TaskCancelRequest,
+    TaskClaimRequest,
+    TaskCompleteRequest,
+    TaskEnqueueRequest,
+    TaskFailRequest,
+    TaskHeartbeatRequest,
+    TaskLeaseLost,
+    TaskQueueConflict,
+    TaskQueueEntryNotFound,
+    TaskQueueState,
+    TaskReclaimRequest,
+    TaskRequeueRequest,
 )
 
 from .support.scenarios import PostgresScenario

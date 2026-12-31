@@ -13,7 +13,7 @@ import inspect
 
 from rhosocial.activerecord.backend.impl.postgres.dialect import PostgresDialect
 
-from rhosocial.agentplane.task_space_storage import (
+from rhosocial.agentplane.models.task_space import (
     SCHEMA_MODULE,
     AsyncDatabaseTaskManager,
     DatabaseTaskManager,

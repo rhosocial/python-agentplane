@@ -27,7 +27,7 @@ from collections.abc import AsyncIterator, Iterator
 import pytest
 import pytest_asyncio
 
-from rhosocial.agentplane.task_space_storage import (
+from rhosocial.agentplane.models.task_space import (
     AsyncTaskQueueHistory,
     AsyncTaskQueueMigrator,
     AsyncTaskQueueStorageModule,

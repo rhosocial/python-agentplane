@@ -124,7 +124,7 @@ def test_the_framework_carries_no_database_of_its_own() -> None:
     task-space storage implementation under ``task_space_storage`` is the
     database-facing half of that feature, delivered as an optional extra.
     """
-    storage = PACKAGE / "task_space_storage"
+    storage = PACKAGE / "models"
     offenders = [
         path
         for path in PACKAGE.rglob("*.py")

@@ -28,7 +28,7 @@ from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
-from rhosocial.agentplane.task_space_storage import (
+from rhosocial.agentplane.models.task_space import (
     AsyncDatabaseTaskManager,
     AsyncTaskQueueHistory,
     AsyncTaskQueueStorageModule,
@@ -38,7 +38,7 @@ from rhosocial.agentplane.task_space_storage import (
 )
 
 ROOT = Path(__file__).resolve().parents[2] / "src" / "rhosocial" / "agentplane"
-PACKAGE = ROOT / "task_space_storage"
+PACKAGE = ROOT / "models" / "task_space"
 CONTRACT = ROOT / "task_space"
 
 #: Only these roots may be imported.

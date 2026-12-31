@@ -29,8 +29,8 @@ from typing import Any
 from rhosocial.activerecord.backend.errors import QueryError
 from rhosocial.activerecord.connection.pool import AsyncBackendPool, BackendPool, PoolConfig
 
+from .impl.postgres.schema import TaskQueueTables
 from .records import AsyncTaskRunQueueRecord, TaskRunQueueRecord
-from .schema import TaskQueueTables
 
 #: How long a caller waits for a pooled connection before failing.
 DEFAULT_ACQUIRE_TIMEOUT_SECONDS = 30.0

@@ -58,7 +58,7 @@ from rhosocial.activerecord.backend.expression.types import (
 )
 from rhosocial.activerecord.backend.suggestion import column_parts
 
-from .records import (
+from ...records import (
     ASYNC_QUEUE_MODELS,
     ERROR_LENGTH,
     NAME_LENGTH,

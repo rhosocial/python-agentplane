@@ -32,14 +32,14 @@ from typing import Any
 
 from rhosocial.activerecord.backend.errors import QueryError
 
-from .records import AsyncTaskQueueMigrationRecord, QueueTimes, TaskQueueMigrationRecord
+from ...records import AsyncTaskQueueMigrationRecord, QueueTimes, TaskQueueMigrationRecord
 from .schema import HISTORY_TABLE, QUEUE_TABLE, TaskQueueDDL, TaskQueueTables
 
 #: One column a migration adds to an existing table: ``(table, column)``.
 AddedColumn = tuple[str, str]
 
 #: The module a deployment resolves named queries from.
-SCHEMA_MODULE = "rhosocial.agentplane.task_space_storage.impl.postgres.schema"
+SCHEMA_MODULE = "rhosocial.agentplane.models.task_space.impl.postgres.schema"
 
 
 @dataclass(frozen=True)

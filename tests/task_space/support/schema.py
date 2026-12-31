@@ -3,7 +3,7 @@
 """Provision the task-queue tables the way a deployment does.
 
 Schema creation is a deployment step, not a runtime one: the named queries in
-``rhosocial.agentplane.task_space_storage.schema`` are resolved through the
+``rhosocial.agentplane.models.task_space.schema`` are resolved through the
 library's named-expression resolver and the typed statement is executed. Tests
 reuse exactly those declarations, so the schema is spelled once -- the same
 route the backend CLI takes, minus the argument parsing. The resolver + execute
@@ -18,7 +18,7 @@ from rhosocial.activerecord.backend.named_expression import NamedExpressionResol
 from rhosocial.activerecord.backend.options import ExecutionOptions
 from rhosocial.activerecord.backend.schema import StatementType
 
-from rhosocial.agentplane.task_space_storage import TaskQueueSchemaStep
+from rhosocial.agentplane.models.task_space import TaskQueueSchemaStep
 
 
 class QueuedSchema:

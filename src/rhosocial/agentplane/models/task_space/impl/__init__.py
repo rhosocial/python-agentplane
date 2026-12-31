@@ -24,7 +24,7 @@ from typing import Any, ClassVar
 #: ``vendor`` -> the package that owns that database's implementation.
 SUPPORTED: ClassVar[MappingProxyType] = MappingProxyType(
     {
-        "postgres": "rhosocial.agentplane.task_space_storage.impl.postgres",
+        "postgres": "rhosocial.agentplane.models.task_space.impl.postgres",
     }
 )
 
