@@ -1,0 +1,19 @@
+# apps/console/requirements-ci.txt
+#
+# The console group's install. The console builds on the framework and on three
+# public siblings, none of which has a PyPI release that matches the branches in
+# development, so they are pinned from git before the editable apps.
+#
+# SQLite stays as the unit tests' in-process stand-in; the suite's PostgreSQL
+# tests use the service container.
+#
+#   pip install -r apps/console/requirements-ci.txt
+
+rhosocial-activerecord @ git+https://github.com/rhosocial/python-activerecord.git@feature/backend-suggestions
+rhosocial-activerecord-postgres @ git+https://github.com/rhosocial/python-activerecord-postgres.git@feature/backend-suggestions
+rhosocial-user @ git+https://github.com/rhosocial/python-user.git
+rhosocial-webui @ git+https://github.com/rhosocial/agentplane-webui.git
+pyyaml
+aiosqlite
+-e "../..[dev,pydantic,web,mcp]"
+-e .

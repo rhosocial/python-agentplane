@@ -45,7 +45,7 @@ jobs:
       - name: Install the framework
         run: |
           python -m pip install --upgrade pip
-          pip install -e ".[dev,pydantic,web,mcp]"
+          pip install -r requirements-dev.txt
 
       - name: Run the framework suite
         # Guard and unit tests only: this group must pass with no database and
@@ -79,21 +79,12 @@ jobs:
         with:
           python-version: "3.14"
 
-      - name: Install the console and the framework it builds on
-        # Every sibling the console needs is a public repository and is
-        # installed from its branch before the editable app, so pip never
-        # chases a PyPI release that lags the branch.
+      - name: Install the framework and the console
+        # The requirements file pins every sibling to the branch in development
+        # before the editable apps, so pip never chases a lagging PyPI release.
         run: |
           python -m pip install --upgrade pip
-          pip install "rhosocial-activerecord @ git+https://github.com/rhosocial/python-activerecord.git@feature/backend-suggestions"
-          pip install "rhosocial-activerecord-postgres @ git+https://github.com/rhosocial/python-activerecord-postgres.git@feature/backend-suggestions"
-          pip install "rhosocial-user @ git+https://github.com/rhosocial/python-user.git"
-          pip install "rhosocial-webui @ git+https://github.com/rhosocial/agentplane-webui.git"
-          pip install -e ".[dev,pydantic,web,mcp]"
-          pip install -e "apps/console"
-          # SQLite is the console tests' in-process stand-in for a database;
-          # the suite's PostgreSQL tests use the service container below.
-          pip install aiosqlite pyyaml
+          pip install -r apps/console/requirements-ci.txt
 
       - name: Create the PostgreSQL scenario config
         # The service container is a server; the tests own the database they
@@ -164,10 +155,7 @@ jobs:
       - name: Install the framework and the PostgreSQL backend
         run: |
           python -m pip install --upgrade pip
-          pip install "rhosocial-activerecord @ git+https://github.com/rhosocial/python-activerecord.git@feature/backend-suggestions"
-          pip install -e ".[dev,pydantic,task-space-storage]"
-          pip install "rhosocial-activerecord-postgres @ git+https://github.com/rhosocial/python-activerecord-postgres.git@feature/backend-suggestions"
-          pip install pyyaml
+          pip install -r requirements-task-space.txt
 
       - name: Create the PostgreSQL scenario config
         run: |
