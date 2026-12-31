@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import ast
 import json
+import os
 from pathlib import Path
 
 import pytest
@@ -388,18 +389,24 @@ def test_sdk_discovery_forwards_only_named_environment(monkeypatch) -> None:
         env_names=frozenset({"MCP_TEST_TOKEN", "MCP_TEST_ABSENT"}),
         authorization_env=None,
     )
-    assert SdkMcpDiscovery().environment(server) == {"MCP_TEST_TOKEN": "value"}
+    assert SdkMcpDiscovery(environment=os.environ).environment(server) == {
+        "MCP_TEST_TOKEN": "value"
+    }
 
 
 def test_sdk_discovery_builds_the_authorization_header(monkeypatch) -> None:
     monkeypatch.setenv("MCP_TEST_AUTH", "abc")
-    headers = SdkMcpDiscovery().headers(make_http_server(authorization_env="MCP_TEST_AUTH"))
+    headers = SdkMcpDiscovery(environment=os.environ).headers(
+        make_http_server(authorization_env="MCP_TEST_AUTH")
+    )
     assert headers == {"Authorization": "Bearer abc"}
 
 
 def test_sdk_discovery_keeps_a_complete_authorization_value(monkeypatch) -> None:
     monkeypatch.setenv("MCP_TEST_AUTH", "Basic dXNlcjpwdw==")
-    headers = SdkMcpDiscovery().headers(make_http_server(authorization_env="MCP_TEST_AUTH"))
+    headers = SdkMcpDiscovery(environment=os.environ).headers(
+        make_http_server(authorization_env="MCP_TEST_AUTH")
+    )
     assert headers == {"Authorization": "Basic dXNlcjpwdw=="}
 
 

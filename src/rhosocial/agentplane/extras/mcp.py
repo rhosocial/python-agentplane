@@ -14,8 +14,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
-import os
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Mapping
 from typing import Any
 
 from ..assist.mcp import (
@@ -49,6 +48,7 @@ class SdkMcpDiscovery:
         timeout_seconds: float = 30.0,
         client_name: str = "agentplane",
         client_version: str = "1.0",
+        environment: Mapping[str, str] | None = None,
     ) -> None:
         if timeout_seconds <= 0:
             raise ValidationError("mcp discovery timeout must be positive")
@@ -57,6 +57,7 @@ class SdkMcpDiscovery:
         self.timeout_seconds = float(timeout_seconds)
         self.client_name = client_name
         self.client_version = client_version
+        self.environment_values = dict(environment or {})
 
     async def list_tools(self, server: McpServerSpec) -> tuple[McpToolDeclaration, ...]:
         """List one server's tools over a short-lived, timed connection."""
@@ -177,7 +178,7 @@ class SdkMcpDiscovery:
             names.append(server.authorization_env)
         environment: dict[str, str] = {}
         for name in names:
-            value = os.environ.get(name)
+            value = self.environment_values.get(name)
             if value is not None:
                 environment[name] = value
         return environment
@@ -191,7 +192,7 @@ class SdkMcpDiscovery:
         """
         if server.authorization_env is None:
             return {}
-        value = os.environ.get(server.authorization_env, "").strip()
+        value = self.environment_values.get(server.authorization_env, "").strip()
         if not value:
             return {}
         if " " in value:
