@@ -43,53 +43,33 @@ from rhosocial.user.schema import create_all_async, drop_all_async  # noqa: E402
 
 from .support.postgres import (  # noqa: E402
     DDL_OPTIONS,
-    PostgresScenario,
     identifier,
     scenario,
 )
 
 
-@pytest.fixture(scope="module")
-def config_scenario() -> PostgresScenario:
-    """One scenario with a freshly created database for this module."""
+@pytest_asyncio.fixture
+async def backend() -> AsyncIterator[Any]:
+    """A database with the identity schema and the console's table deployed once."""
     current = scenario()
     admin = current.server_backend()
-    admin.connect()
+    await admin.connect()
     try:
-        admin.execute(
+        await admin.execute(
             f"DROP DATABASE IF EXISTS {identifier(current.database)} WITH (FORCE)",
             (),
             options=DDL_OPTIONS,
         )
-        admin.execute(
+        await admin.execute(
             f"CREATE DATABASE {identifier(current.database)}",
             (),
             options=DDL_OPTIONS,
         )
     finally:
-        admin.disconnect()
-    try:
-        yield current
-    finally:
-        admin.connect()
-        try:
-            admin.execute(
-                f"DROP DATABASE IF EXISTS {identifier(current.database)} WITH (FORCE)",
-                (),
-                options=DDL_OPTIONS,
-            )
-        finally:
-            admin.disconnect()
-
-
-@pytest_asyncio.fixture(scope="module")
-async def backend(
-    config_scenario: PostgresScenario,
-) -> AsyncIterator[Any]:
-    """A database with the identity schema and the console's table deployed once."""
-    storage = config_scenario.backend()
+        await admin.disconnect()
+    storage = current.backend()
     await storage.connect()
-    await AsyncSystemSetting.configure(config_scenario.config(), AsyncPostgresBackend)
+    await AsyncSystemSetting.configure(current.config(), AsyncPostgresBackend)
     AsyncAuditLog.__backend__ = storage
     await create_all_async(storage)
     assert await SchemaProvisioner(storage).provision() is True
@@ -100,6 +80,16 @@ async def backend(
         for model in ConfigStore.MODELS:
             model.__backend__ = None
         await storage.disconnect()
+        admin = current.server_backend()
+        await admin.connect()
+        try:
+            await admin.execute(
+                f"DROP DATABASE IF EXISTS {identifier(current.database)} WITH (FORCE)",
+                (),
+                options=DDL_OPTIONS,
+            )
+        finally:
+            await admin.disconnect()
 
 
 def _codec() -> SecretCodec:
