@@ -17,7 +17,7 @@ from __future__ import annotations
 from importlib import import_module
 from typing import Any
 
-from .base import SELF_ISSUED, Principal, RateLimit, validate_scope
+from .base import SELF_ISSUED, Principal, PrincipalKind, RateLimit, validate_scope
 from .config import (
     HEALTH_PATH,
     MCP_PATH,
@@ -48,6 +48,7 @@ from .scopes import NO_SCOPE, ScopePolicy, ScopeSet
 __all__ = [
     # value objects
     "Principal",
+    "PrincipalKind",
     "SELF_ISSUED",
     "RateLimit",
     "validate_scope",
