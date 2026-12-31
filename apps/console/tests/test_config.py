@@ -77,12 +77,12 @@ async def backend() -> AsyncIterator[Any]:
     await AsyncSystemSetting.configure(config, AsyncPostgresBackend)
     await AsyncUser.configure(config, AsyncPostgresBackend)
     AsyncAuditLog.__backend__ = storage
-    await create_all_async(storage, schema="public")
+    await create_all_async(storage, sources=(AsyncUser, AsyncAuditLog), schema="public")
     assert await SchemaProvisioner(storage).provision() is True
     try:
         yield storage
     finally:
-        await drop_all_async(storage, schema="public")
+        await drop_all_async(storage, sources=(AsyncUser, AsyncAuditLog), schema="public")
         for model in ConfigStore.MODELS:
             model.__backend__ = None
         await storage.disconnect()
