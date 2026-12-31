@@ -1,0 +1,169 @@
+# src/rhosocial/agentplane/task_space_storage/records.py
+# mypy: disable-error-code="misc"
+
+"""Record twins for the task-manager tables.
+
+The queue lives in two tables: one row per run (``task_run_queue``) and one row
+per applied migration (``task_queue_migrations``). Each table has a synchronous
+and an asynchronous record class over the same table name; the field
+declarations live once in a track-neutral mixin, so the two tracks can never
+drift apart in what they persist. Neither twin imports the other.
+
+Stored timestamps follow this family's convention: naive UTC in the column,
+aware UTC at the edge. :class:`QueueTimes` is the only place that converts.
+"""
+
+from __future__ import annotations
+
+from datetime import datetime, timezone
+from typing import Annotated, Any, ClassVar
+
+from rhosocial.activerecord.backend.expression.types import DateTimeType, VarCharType
+from rhosocial.activerecord.base import (
+    FieldProxy,
+    IdentityAttribute,
+    UseColumnAttributes,
+    UseSqlType,
+)
+from rhosocial.activerecord.model import ActiveRecord, AsyncActiveRecord
+
+#: ``run_id`` is a UUID in text form; every backend stores it as VARCHAR(36).
+RUN_ID_LENGTH = 36
+#: Owner names, worker names and lease tokens.
+NAME_LENGTH = 200
+TOKEN_LENGTH = 64
+STATE_LENGTH = 16
+#: The failure text one attempt leaves behind.
+ERROR_LENGTH = 1000
+
+
+class QueueTimes:
+    """The one place stored timestamps become aware and aware ones become stored."""
+
+    @staticmethod
+    def stored(moment: datetime) -> datetime:
+        """Aware UTC in, naive UTC out (the column convention)."""
+        return moment.astimezone(timezone.utc).replace(tzinfo=None)
+
+    @staticmethod
+    def parsed(moment: datetime | None) -> datetime | None:
+        """Naive UTC in (or ``None``), aware UTC out."""
+        if moment is None:
+            return None
+        if moment.tzinfo is None:
+            return moment.replace(tzinfo=timezone.utc)
+        return moment.astimezone(timezone.utc)
+
+
+class _QueueEntryFields:
+    """One run's scheduling state: priority, retry budget, lease and outcome.
+
+    ``worker_id``, ``lease_token``, ``claimed_at`` and ``lease_until`` are
+    empty/NULL for an entry that no worker holds; a claimed entry carries all
+    four. ``attempts`` counts claims already granted.
+    """
+
+    run_id: Annotated[str, UseSqlType(VarCharType(length=RUN_ID_LENGTH))] = ""
+    agent_id: Annotated[str, UseSqlType(VarCharType(length=NAME_LENGTH))] = ""
+    state: Annotated[str, UseSqlType(VarCharType(length=STATE_LENGTH))] = "queued"
+    priority: int = 0
+    attempts: int = 0
+    max_attempts: int = 3
+    available_at: Annotated[datetime | None, UseSqlType(DateTimeType())] = None
+    worker_id: Annotated[str, UseSqlType(VarCharType(length=NAME_LENGTH))] = ""
+    lease_token: Annotated[str, UseSqlType(VarCharType(length=TOKEN_LENGTH))] = ""
+    claimed_at: Annotated[datetime | None, UseSqlType(DateTimeType())] = None
+    lease_until: Annotated[datetime | None, UseSqlType(DateTimeType())] = None
+    last_error: Annotated[str, UseSqlType(VarCharType(length=ERROR_LENGTH))] = ""
+    created_at: Annotated[datetime | None, UseSqlType(DateTimeType())] = None
+    updated_at: Annotated[datetime | None, UseSqlType(DateTimeType())] = None
+    finished_at: Annotated[datetime | None, UseSqlType(DateTimeType())] = None
+
+
+class _MigrationFields:
+    """One applied migration: the history table is the source of truth."""
+
+    version: int = 0
+    name: Annotated[str, UseSqlType(VarCharType(length=200))] = ""
+    applied_at: Annotated[datetime | None, UseSqlType(DateTimeType())] = None
+
+
+class TaskRunQueueRecord(_QueueEntryFields, ActiveRecord):
+    """One queue entry, synchronous twin."""
+
+    __table_name__ = "task_run_queue"
+    __primary_key__ = "id"
+
+    c: ClassVar[FieldProxy] = FieldProxy()
+
+    id: Annotated[int | None, UseColumnAttributes(IdentityAttribute(generation="BY DEFAULT"))] = (
+        None
+    )
+
+    @classmethod
+    def table_name(cls) -> str:
+        return cls.__table_name__
+
+
+class TaskQueueMigrationRecord(_MigrationFields, ActiveRecord):
+    """One applied migration, synchronous twin."""
+
+    __table_name__ = "task_queue_migrations"
+    __primary_key__ = "version"
+
+    c: ClassVar[FieldProxy] = FieldProxy()
+
+    @classmethod
+    def table_name(cls) -> str:
+        return cls.__table_name__
+
+
+class AsyncTaskRunQueueRecord(_QueueEntryFields, AsyncActiveRecord):
+    """One queue entry, asynchronous twin."""
+
+    __table_name__ = "task_run_queue"
+    __primary_key__ = "id"
+
+    c: ClassVar[FieldProxy] = FieldProxy()
+
+    id: Annotated[int | None, UseColumnAttributes(IdentityAttribute(generation="BY DEFAULT"))] = (
+        None
+    )
+
+    @classmethod
+    def table_name(cls) -> str:
+        return cls.__table_name__
+
+
+class AsyncTaskQueueMigrationRecord(_MigrationFields, AsyncActiveRecord):
+    """One applied migration, asynchronous twin."""
+
+    __table_name__ = "task_queue_migrations"
+    __primary_key__ = "version"
+
+    c: ClassVar[FieldProxy] = FieldProxy()
+
+    @classmethod
+    def table_name(cls) -> str:
+        return cls.__table_name__
+
+
+#: The synchronous twins, in declaration order.
+QUEUE_MODELS: tuple[Any, ...] = (TaskRunQueueRecord, TaskQueueMigrationRecord)
+#: The asynchronous twins, in the same table order.
+ASYNC_QUEUE_MODELS: tuple[Any, ...] = (AsyncTaskRunQueueRecord, AsyncTaskQueueMigrationRecord)
+
+__all__ = [
+    "ASYNC_QUEUE_MODELS",
+    "ERROR_LENGTH",
+    "NAME_LENGTH",
+    "QUEUE_MODELS",
+    "RUN_ID_LENGTH",
+    "STATE_LENGTH",
+    "TOKEN_LENGTH",
+    "AsyncTaskQueueMigrationRecord",
+    "AsyncTaskRunQueueRecord",
+    "QueueTimes",
+    "TaskQueueMigrationRecord",
+    "TaskRunQueueRecord",
+]

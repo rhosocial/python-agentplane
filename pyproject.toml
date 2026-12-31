@@ -41,6 +41,8 @@ dev = [
     # one test talks to a live loopback listener, which the in-process ASGI
     # transport cannot do for an SSE response that stays open.
     "asgi-lifespan>=2.1",
+    # The task-manager storage tests use SQLite on both tracks.
+    "aiosqlite",
     "ruff",
     "black",
     "isort",
@@ -53,7 +55,8 @@ web = [
     "httpx",
     "jinja2",
 ]
-# The Pydantic implementation of the InputModel contract (extras/pydantic.py).
+# The Pydantic implementation of the InputModel contract (extras/pydantic.py)
+# and the validation/serialisation models of the task_space package.
 pydantic = [
     "pydantic>=2",
 ]
@@ -62,6 +65,13 @@ mcp = [
     "mcp>=2.3,<3",
     "pyjwt[crypto]>=2.10.1",
     "httpx>=0.27",
+]
+# The database-backed task manager (``task_space_storage``): optional, because
+# the task-space contracts stay dependency-free and an application may keep its
+# own store, its own database, or its own extra columns. One declaration renders
+# to every backend this family supports.
+task-space-storage = [
+    "rhosocial-activerecord>=1.0.0.dev30",
 ]
 
 [project.urls]
