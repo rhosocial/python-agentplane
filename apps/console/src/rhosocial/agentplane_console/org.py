@@ -29,9 +29,6 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Protocol
 
-from rhosocial.user.audit.models import AsyncAuditLog
-from rhosocial.user.identity.federation import AsyncExternalIdentity
-from rhosocial.user.identity.models import AsyncUser
 from rhosocial.user.integration.directory import (
     DirectoryDeletion,
     DirectoryGroup,
@@ -40,9 +37,12 @@ from rhosocial.user.integration.directory import (
     DirectoryUser,
     PermissionCatalogEntry,
 )
-from rhosocial.user.integration.tombstones import AsyncDirectoryDeletionRow
-from rhosocial.user.rbac.groups import AsyncGroup, AsyncGroupRole, AsyncUserGroup
-from rhosocial.user.rbac.models import (
+from rhosocial.user.models.audit.models import AsyncAuditLog
+from rhosocial.user.models.identity.federation import AsyncExternalIdentity
+from rhosocial.user.models.identity.models import AsyncUser
+from rhosocial.user.models.integration.tombstones import AsyncDirectoryDeletionRow
+from rhosocial.user.models.rbac.groups import AsyncGroup, AsyncGroupRole, AsyncUserGroup
+from rhosocial.user.models.rbac.models import (
     AsyncPermission,
     AsyncRole,
     AsyncRolePermission,

@@ -4,7 +4,7 @@
 
 A scenario is a server; the test directory owns a database it resets once and
 tables it recreates per test. Table DDL comes from the console's own typed
-declaration and from ``rhosocial.user.schema`` -- no SQL is written here.
+declaration and from ``rhosocial.user.models.impl.postgres.schema`` -- no SQL is written here.
 
 The database group fails when no server answers; the CI job supplies one.
 """
@@ -20,9 +20,9 @@ from pathlib import Path
 import pytest
 import pytest_asyncio
 from rhosocial.agentplane_console.models import SchemaModules
-from rhosocial.user.audit.models import AsyncAuditLog
-from rhosocial.user.identity.models import AsyncUser
-from rhosocial.user.schema import create_all_async, drop_all_async
+from rhosocial.user.models.audit.models import AsyncAuditLog
+from rhosocial.user.models.identity.models import AsyncUser
+from rhosocial.user.models.impl.postgres.schema import create_all_async, drop_all_async
 
 from .support.postgres import DDL, PostgresScenario, all_scenarios
 

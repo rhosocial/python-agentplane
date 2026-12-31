@@ -52,7 +52,7 @@ from rhosocial.activerecord.base import UseConstraint, UseSqlType
 from rhosocial.activerecord.base.field_proxy import FieldProxy
 from rhosocial.activerecord.field import DefaultTimestampMixin, IntegerPKMixin
 from rhosocial.activerecord.model import ActiveRecord, AsyncActiveRecord
-from rhosocial.user.audit.models import AsyncAuditLog
+from rhosocial.user.models.audit.models import AsyncAuditLog
 
 from ..settings import ConsoleSettings
 

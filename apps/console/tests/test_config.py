@@ -31,7 +31,7 @@ from rhosocial.agentplane_console.models import (  # noqa: E402
     SecretUnavailableError,
 )
 from rhosocial.agentplane_console.settings import ConsoleSettings  # noqa: E402
-from rhosocial.user.audit.models import AsyncAuditLog  # noqa: E402
+from rhosocial.user.models.audit.models import AsyncAuditLog  # noqa: E402
 
 
 @pytest_asyncio.fixture(loop_scope="session")
