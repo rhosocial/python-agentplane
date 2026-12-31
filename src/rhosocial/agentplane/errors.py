@@ -342,7 +342,13 @@ class StateConflict(AgentplaneError):
 
 
 class RateLimited(AgentplaneError):
-    """Too many requests in a window; may carry ``retry_after`` (REST 429)."""
+    """Too many requests in a window; may carry ``retry_after`` (REST 429).
+
+    The base an application subclasses for its own over-quota refusal, keeping
+    its own ``code``: "is this a rate limit" is answered here, by class, which
+    is why the CLI exits ``6`` for any subclass rather than only for the code
+    string ``rate_limited``. Retry semantics survive an app's vocabulary.
+    """
 
     code = "rate_limited"
 

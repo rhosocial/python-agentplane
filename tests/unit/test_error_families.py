@@ -36,6 +36,7 @@ from rhosocial.agentplane import (
     Unauthenticated,
     ValidationError,
 )
+from rhosocial.agentplane.shell.cli.common import exit_code
 from rhosocial.agentplane.shell.rest.errors import status_for
 
 #: What a REST status says about a refusal's family. The two tables are
@@ -67,6 +68,22 @@ class PlanUnrecognisedError(AgentplaneError):
     code = "plan_unrecognised"
 
 
+class QuotaExceeded(RateLimited):
+    """A domain app's over-quota refusal on the framework's rate-limit class.
+
+    The downstream case in miniature: the code is the application's, the kind
+    of refusal is the framework's.
+    """
+
+    code = "quota_exceeded"
+
+
+class CapacityExhausted(ServiceUnavailable):
+    """The mirror case: an app code on a class that is unavailable but not a limit."""
+
+    code = "capacity_exhausted"
+
+
 def test_a_framework_error_is_placed_by_its_class() -> None:
     assert AgentplaneError("x").family is ErrorFamily.INTERNAL
     assert ValidationError("x").family is ErrorFamily.VALIDATION
@@ -96,6 +113,42 @@ def test_an_app_defined_code_inherits_the_family_it_subclasses() -> None:
     assert PlanUnrecognisedError("x").family is ErrorFamily.INTERNAL
 
 
+def test_an_app_rate_limit_is_a_rate_limit_on_every_surface() -> None:
+    """One classification, three spellings: 429, family ``unavailable``, exit 6.
+
+    The app named its own code; none of the three may disagree about what kind
+    of refusal that is, or the retry semantics are lost to a script.
+    """
+    exc = QuotaExceeded("over quota", retry_after=30.0, details={"limit": 3})
+
+    assert exc.family is ErrorFamily.UNAVAILABLE
+    assert status_for(exc) == 429
+    assert exit_code(exc) == 6
+
+    refusal = exc.refusal().to_dict()
+    assert refusal["code"] == "quota_exceeded"
+    assert refusal["family"] == "unavailable"
+    assert refusal["retry_after"] == 30.0
+
+
+def test_the_retry_hint_is_beside_details_on_every_surface() -> None:
+    """A sibling of ``details``, never buried in it: MCP's ``structuredContent``
+    is the same object, and REST puts it in the same field plus ``Retry-After``."""
+    payload = (
+        QuotaExceeded("over quota", retry_after=30.0, details={"limit": 3}).refusal().to_dict()
+    )
+    assert payload["details"] == {"limit": 3}
+    assert payload["retry_after"] == 30.0
+
+
+def test_a_non_rate_unavailable_is_the_family_number_and_503() -> None:
+    """Without the rate-limit class there is no retry-now answer: 503 and exit 7."""
+    exc = CapacityExhausted("no capacity")
+    assert exc.family is ErrorFamily.UNAVAILABLE
+    assert status_for(exc) == 503
+    assert exit_code(exc) == 7
+
+
 @pytest.mark.parametrize(
     "exc",
     [
@@ -107,8 +160,10 @@ def test_an_app_defined_code_inherits_the_family_it_subclasses() -> None:
         DuplicateObject("x"),
         StateConflict("x"),
         RateLimited("x"),
+        QuotaExceeded("x"),
         RequestTimeout("x"),
         ServiceUnavailable("x"),
+        CapacityExhausted("x"),
         PrincipalNotResolved("x"),
     ],
 )

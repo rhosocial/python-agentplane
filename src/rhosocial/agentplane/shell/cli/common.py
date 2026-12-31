@@ -12,14 +12,27 @@ from dataclasses import dataclass
 from typing import Any, TextIO
 
 from ...actions import ActionSpec, CliBinding
-from ...errors import AgentplaneError, ErrorFamily
+from ...errors import AgentplaneError, ErrorFamily, RateLimited
 from ...inputs import schema_type
 from ...views import render_view
 
+#: Exit codes decided by the error **class**, consulted before any code string.
+#:
+#: Rate limiting is the one distinction a code cannot express. An application
+#: refuses an over-quota request under a name of its own (``quota_exceeded``),
+#: and a script that backs off on 6 must keep getting 6 whatever that name is;
+#: the taxonomy already answers "is this a rate limit" by class, so here the
+#: class is what answers. Every other distinction belongs in :data:`FAMILY_EXITS`
+#: — a class entry is the exception for a number that a family alone cannot
+#: place, not a second way to spell a family.
+#:
+#: Most specific first, like every other table in this framework.
+CLASS_EXITS: tuple[tuple[type[BaseException], int], ...] = ((RateLimited, 6),)
+
 #: The numbers this shell has already published, keyed by exact error code.
-#: New application codes do not belong here: they are placed by family below,
-#: which is what keeps a code the framework never heard of from exiting 1 next
-#: to a real crash.
+#: New application codes do not belong here: they are placed by class or by
+#: family, which is what keeps a code the framework never heard of from exiting
+#: 1 next to a real crash.
 EXIT_CODES: dict[str, int] = {
     "ok": 0,
     "internal_error": 1,
@@ -41,7 +54,8 @@ EXIT_CODES: dict[str, int] = {
 #: broke" must never receive it for a refusal the caller can act on.
 #: ``validation`` shares ``2`` with ``argparse``'s own usage errors, so "the
 #: command line was wrong" stays one number whichever half of the parse
-#: rejected it.
+#: rejected it. ``unavailable`` shares ``7`` between "down" and "too slow", but
+#: a rate limit does not exit it: it is placed by class as ``6`` above.
 FAMILY_EXITS: dict[ErrorFamily, int] = {
     ErrorFamily.INTERNAL: 1,
     ErrorFamily.VALIDATION: 2,
@@ -54,13 +68,29 @@ FAMILY_EXITS: dict[ErrorFamily, int] = {
 
 
 def exit_code(exc: AgentplaneError) -> int:
-    """The exit code for *exc*: its own published number, else its family's.
+    """The exit code for *exc*, most specific rule first.
 
-    An exact-code override wins where one exists, so no deployed script sees a
-    number move. Everywhere else the family decides, which is the whole point:
-    an app-defined ``plan_hash_mismatch`` exits as the conflict (or validation,
-    or precondition) it is, rather than as the crash a bare ``1`` means.
+    The precedence is explicit, and each level only answers what the one before
+    it cannot:
+
+    1. :data:`CLASS_EXITS` — the class decides an error whose kind has its own
+       number. A rate limit is one of those: whatever code an application gives
+       its over-quota refusal, a subclass of :class:`RateLimited` exits ``6``.
+       This level is checked *first* on purpose: a class rule and an exact code
+       that disagreed would leave a retryable refusal spelled as a non-retryable
+       one, so the class wins and an app cannot lose ``6`` by naming its own
+       code.
+    2. :data:`EXIT_CODES` — the numbers this shell already published stay put, so
+       no deployed script sees one move (``rate_limited`` is still ``6``,
+       ``service_unavailable`` is still ``7``).
+    3. :data:`FAMILY_EXITS` — everywhere else the family decides, which is the
+       whole point: an app-defined ``plan_hash_mismatch`` exits as the conflict
+       (or validation, or precondition) it is, rather than as the crash a bare
+       ``1`` means.
     """
+    for kind, number in CLASS_EXITS:
+        if isinstance(exc, kind):
+            return number
     published = EXIT_CODES.get(exc.code)
     if published is not None:
         return published

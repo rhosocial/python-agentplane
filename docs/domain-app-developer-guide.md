@@ -215,13 +215,26 @@ UI 只显示“等待你的回答”），服务端会一直等；部署应保�
 | `unauthorized` | 身份已知但没这个权限/scope | 403 | 403 + 载荷 | 3 |
 | `not_found` | 对象或工具不存在 | 404 | `unknown_tool` / -32602 | 4 |
 | `conflict` | 与当前状态冲突（含已存在） | 409 | `isError` + 载荷 | 5 |
-| `unavailable` | 现在答不了，重试可能有用 | 429 / 408 / 503 | `isError` + 载荷 | 6（`rate_limited`）／7 |
+| `unavailable` | 现在答不了，重试可能有用 | 429 / 408 / 503 | `isError` + 载荷 | 6（限流，按类）／7 |
 | `internal` | 框架或应用自身出错 | 500 | 崩溃文本（不暴露细节） | 1 |
 
 **应用自定义 code 不需要登记**：`plan_hash_mismatch` 只要继承 `StateConflict`，就自动
 落在 `conflict`，CLI 退出 5、REST 409、MCP 报同族。反过来，继承 `AgentplaneError`
 直接、没落在任何具体族的 code 属于 `internal`（退出 1）——这正是"确实是崩溃"的意思，
 不要用它来表达可处理的拒绝。
+
+**"是不是限流"由类回答，不由 code 字符串回答**：凡是 `RateLimited` 的实例（含应用自己的
+子类），无论它给自己的 code 起什么名字，REST 都是 429、MCP 的 family 都是 `unavailable`、
+CLI 都是 6。应用只要**继承限流基类、保留自己的 code**，按 6 分支"退避重试"的脚本语义就
+不会丢：
+
+```python
+class QuotaExceeded(RateLimited):   # REST 429、MCP family=unavailable、CLI exit 6
+    code = "quota_exceeded"         # 应用自己的词，不影响重试语义
+```
+
+反过来，`ServiceUnavailable` 的子类（哪怕换了 code）是 503 / 7——只有"限流"这一个区分
+需要按类给出，因为 family 把两者放在同一个 `unavailable` 里。
 
 ### 4.2 MCP
 
@@ -252,10 +265,14 @@ UI 只显示“等待你的回答”），服务端会一直等；部署应保�
 
 ### 4.4 CLI
 
-- 退出码规则：已发布的确切 code 优先（`rate_limited` 仍是 6、`service_unavailable` 仍是 7），
-  其余按 family 上表。**未知 code 不会因为框架不认识就落回 1**——只有 `internal` 才是 1。
+- 退出码规则，从具体到一般三级：**类规则**优先（`RateLimited` 的实例，含应用自己的
+  子类，无论 code 叫什么，一律 6）；再查**已发布的确切 code**（`rate_limited` 仍是 6、
+  `service_unavailable` 仍是 7，已部署脚本看到的数字不动）；其余按 family 上表。
+  **类规则与 code 覆盖不一致时，类规则胜出**——应用给自己的限流 code 也无法把 6 变成 7。
+  **未知 code 不会因为框架不认识就落回 1**——只有 `internal` 才是 1。
 - `--json` 输出 `{"error": {"code": .., "family": .., "message": .., "details": {..}}}`，
   与 MCP 的 `structuredContent` 同构；退出码与 JSON 里的 family 出自同一次判定。
+  限流的 `retry_after` 与 `details` **并列**，不塞进 `details`（REST 另加 `Retry-After` 头）。
 - 不带 `--json` 时输出一行 `code: message`（`argparse` 的用法错误仍是 2，与 `validation` 同族）。
 
 ---
