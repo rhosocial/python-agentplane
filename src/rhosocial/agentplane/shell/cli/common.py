@@ -13,7 +13,7 @@ from typing import Any, TextIO
 
 from ...actions import ActionSpec, CliBinding
 from ...errors import AgentplaneError, ErrorFamily, RateLimited
-from ...inputs import schema_type
+from ...inputs import SchemaProjection, SchemaProjectionError
 from ...views import render_view
 
 #: Exit codes decided by the error **class**, consulted before any code string.
@@ -131,12 +131,27 @@ def build_parser(
 
 
 def _add_input_args(parser: argparse.ArgumentParser, spec: ActionSpec) -> None:
+    """One option per input property, typed where the CLI can type it.
+
+    The CLI expresses scalars; an array or a nested object has no command-line
+    shape, so those properties get a text option and the action's own ``Input``
+    model answers whatever that text is. This is the CLI's one documented gap
+    against the published schema — a nested object is reachable over REST and
+    MCP, not from a command line; it is stated rather than papered over with
+    JSON-string smuggling.
+    """
     if spec.input is None:
         return
     schema = spec.input.protocol_schema()
+    projection = SchemaProjection(schema)
     properties = schema.get("properties", {})
     for name, prop in properties.items():
-        kind = schema_type(prop)
+        try:
+            kind = projection.kind(prop, path=str(name))
+        except SchemaProjectionError:
+            # A shape the projection refuses still gets a text option: the CLI
+            # has only text to offer, and the input model is what decides.
+            kind = "any"
         # ``run_id`` is addressed as ``--run-id``; argparse stores it back
         # under ``run_id``, which is the key ``ParsedCommand`` reads.
         option = f"--{name.replace('_', '-')}"

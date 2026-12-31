@@ -64,7 +64,15 @@ from .errors import (
     ValidationError,
 )
 from .features.base import AccessConfig, AuditConfig, AuditSink, LoggingConfig, TracingConfig
-from .inputs import FieldSpec, InputModel, mapping_input, parse_input, schema_type
+from .inputs import (
+    FieldSpec,
+    InputModel,
+    SchemaProjection,
+    SchemaProjectionError,
+    mapping_input,
+    parse_input,
+    schema_type,
+)
 from .security.base import SELF_ISSUED, Principal, PrincipalKind, RateLimit, validate_scope
 from .security.config import (
     HEALTH_PATH,
@@ -289,6 +297,8 @@ __all__ = [
     "mapping_input",
     "parse_input",
     "schema_type",
+    "SchemaProjection",
+    "SchemaProjectionError",
     "AccessConfig",
     "AuditConfig",
     "AuditSink",

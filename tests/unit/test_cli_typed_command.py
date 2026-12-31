@@ -11,6 +11,8 @@ from __future__ import annotations
 import io
 import json
 
+import pytest
+
 from rhosocial.agentplane import (
     ActionSpec,
     Application,
@@ -113,3 +115,39 @@ def test_json_mode_is_read_from_the_parsed_command() -> None:
     assert shell.execute(["runs", "show", "--json"]) == 0
 
     assert json.loads(out.getvalue()) == {"ok": True}
+
+
+def test_the_cli_has_no_shape_for_a_nested_object() -> None:
+    """The CLI's documented gap, pinned so it stays stated rather than papered over.
+
+    REST and MCP carry a nested object because the shell hands the parsed body to
+    the input model. A command line has only text, so ``--features`` is a text
+    option and the input model refuses text for an object field. Nothing
+    smuggles a JSON string through: the value reaching the model is the caller's
+    string, and the model is what rejects it.
+    """
+    pytest.importorskip("pydantic")
+    from rhosocial.agentplane import ValidationError
+    from rhosocial.agentplane.extras.pydantic import PydanticInput
+
+    class _Draft(PydanticInput):
+        entity: str
+
+    class _DryRun(PydanticInput):
+        features: _Draft | None = None
+
+    spec = ActionSpec(
+        id="runs.dry_run",
+        action=_Echo(),
+        track="sync",
+        credential="none",
+        input=_DryRun,
+        cli=CliBinding(command=("runs", "dry-run")),
+    )
+    command = ParsedCommand.from_namespace(
+        build_parser("t", "", (spec,)).parse_args(["runs", "dry-run", "--features", "{}"])
+    )
+
+    assert command.raw_input == {"features": "{}"}
+    with pytest.raises(ValidationError):
+        _DryRun.from_protocol_data(command.raw_input)

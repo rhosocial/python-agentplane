@@ -117,6 +117,49 @@
 console 的快照 → 应用自己的 schema（只读缓存、可 `stale`、不建外键、不作为权限唯一
 依据）。只在需要显示名/邮箱/群组时启用；不启用就不要声明 `directory_snapshot`。
 
+### 2.6 入参模型：MCP 参数模型严格跟随已发布的 `inputSchema`
+
+`ActionSpec.input` 的 `protocol_schema()` 是**唯一事实来源**：四端都从它生成自己的入口，
+校验只发生在应用的 `Input` 模型里。MCP 侧还多一个给 SDK 用的动态参数模型
+（`shell/mcp/async_.py::_args_model`），它**只做投影、不做校验**：把已发布 schema 里的一个
+属性翻译成 Python 类型，让 SDK 在动作运行之前挡住形状不对的值。投影与校验的分工是纪律，
+不是实现细节——参数模型比 `Input` 更严，已发布的参数就可能有合规取值；比 `Input` 更宽
+才是允许的（真正拒绝由 `Input` 说话），但**绝不转换类型**。
+
+支持并会解析的形状（含嵌套对象）：
+
+| schema 构造 | 参数模型接受的值 |
+|---|---|
+| `{"$ref": "#/$defs/Name"}` | 按同一份 schema 的 `$defs` 解析；解析不到即拒绝挂载 |
+| `anyOf` / `oneOf`（可判别与不可判别一样对待） | 各分支的并集；`{"type": "null"}` 分支成为 `None` |
+| `allOf`（各分支都是对象 schema） | 对象 |
+| `{"type": "array", "items": {...}}`（含对象数组） | `list[...]` |
+| `{"type": "object", ...}`、`additionalProperties` | `dict[str, Any]`：任何 JSON 对象 |
+| `enum` / `const` | `Literal[...]`：只有这些值 |
+| `{}`（没有任何约束） | `Any` |
+
+对象一律投影成 `dict[str, Any]`，不另造嵌套 Pydantic 模型：`"$defs"` 里的 `properties`、
+`required`、`additionalProperties` 是 `Input` 的事，参数模型只要"这是个对象"就够。这样
+对象型入参原样到达 `Input`，也**没有 JSON 字符串走私**——对象分支收到字符串仍然不合法
+（SDK 自己为桌面客户端做的宽容解析另说，那不是本框架的规则）。
+
+**无法表达的形状在挂载时被拒绝**：`$ref` 指向不存在或非本地的定义、引用成环、`not` /
+`if` / `then` / `else` / `dependentSchemas`、分支不是对象 schema 的 `allOf`、draft-04 的
+元组 `items`、空的 `enum` / 空 `type` 列表、`enum` 里不能当 `Literal` 的值、未知的
+JSON `type`。拒绝抛 `ConfigurationError`（`validation` 族，code `configuration_error`），
+消息点名**工具名、字段名与出错的子 schema**，`details` 里是 `tool` / `field` / `subschema`。
+宁可拒绝发布，也不"猜"一个 schema 没有承诺的类型——把 `$ref` 猜成 `str` 正是让对象参数
+在 MCP 上没有任何合规取值的那种缺陷。
+
+另外两端检查过，差异不是缺陷：
+
+- **REST**：请求体按 JSON 解析后原样交给 `Input` 模型，嵌套对象天然可用；REST 没有从
+  schema 生成的第二套类型。
+- **CLI**：`--<field>` 一律是文本选项，标量按 `integer` / `number` / `boolean` 转换，
+  数组与嵌套对象**没有命令行形状**——在那里传一个 JSON 字面量就是字符串，会被 `Input`
+  模型按对象字段拒绝。这是**文档化的 CLI 缺口**：嵌套对象从 REST / MCP 进得来，从命令行
+  进不来；不用"把 JSON 当字符串塞进去"来掩盖。
+
 ---
 
 ## 3. 委托链接（Delegated Action Link）
@@ -302,5 +345,8 @@ class QuotaExceeded(RateLimited):   # REST 429、MCP family=unavailable、CLI ex
 - `python-agentplane/src/rhosocial/agentplane/shell/cli/common.py` — family → 退出码表
   与 `--json` 错误对象。
 - `python-agentplane/src/rhosocial/agentplane/errors.py` — `ErrorFamily` / `Refusal`。
+- `python-agentplane/src/rhosocial/agentplane/inputs.py` — `SchemaProjection`：把已发布的
+  JSON Schema 投影成各端构建的类型（`$ref` / 并集 / 数组 / enum / 对象），无法表达的形状
+  由 `SchemaProjectionError` 拒绝。
 - `python-github-actions-tracker/src/rhosocial/github_actions_tracker/agentplane_app.py` —
   真实的 `add_pat` / `update_pat` / `manage_repos` 落地。

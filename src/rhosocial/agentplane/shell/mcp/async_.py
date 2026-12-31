@@ -4,13 +4,17 @@
 
 The shell publishes one tool per ``ActionSpec`` from ``spec.mcp``. The tool's
 input schema is the protocol-neutral ``protocol_schema()``; the dynamic Pydantic
-arg model exists only for the SDK's validation. Credentials arrive from the MCP
-transport's auth context, never from tool arguments.
+arg model exists only for the SDK's validation, so its field types are that
+schema's own shapes (``$ref``, unions, arrays, enums, objects) resolved through
+``inputs.SchemaProjection`` — a value the published schema advertises is a value
+the model accepts. Credentials arrive from the MCP transport's auth context,
+never from tool arguments.
 """
 
 from __future__ import annotations
 
 import uuid
+from collections.abc import Mapping
 from typing import Any
 
 import pydantic
@@ -29,13 +33,14 @@ from ...application.async_ import AsyncApplication
 from ...context import ActionContext
 from ...errors import (
     AgentplaneError,
+    ConfigurationError,
     ElicitationInvalidResponse,
     ElicitationUnavailable,
     ErrorFamily,
     Refusal,
     ValidationError,
 )
-from ...inputs import parse_input, schema_type
+from ...inputs import SchemaProjection, SchemaProjectionError, parse_input
 from ...security.base import Principal
 from ...security.delegated.base import ELICITATION_ACTIONS
 from ...views import render_view
@@ -270,7 +275,7 @@ def _build_tool(application: AsyncApplication, spec: ActionSpec) -> Tool:
     if mcp is None:
         raise ValidationError(f"action {spec.id!r} has no MCP binding")
     schema = _tool_schema(spec, mcp)
-    args_model = _args_model(schema)
+    args_model = _args_model(schema, tool=mcp.tool)
     annotations = _annotations(spec, mcp)
     return Tool(
         fn=_tool_fn(application, spec, mcp),
@@ -327,23 +332,37 @@ class _OpenArgs(ArgModelBase):
         return kwargs
 
 
-def _args_model(schema: dict[str, Any]) -> type[ArgModelBase]:
-    fields: dict[str, Any] = {}
+def _args_model(schema: dict[str, Any], *, tool: str = "") -> type[ArgModelBase]:
+    """The SDK's argument model: one field per published property.
+
+    The field type is the projection of the property's own subschema, never a
+    guess: a ``$ref`` into ``$defs``, an ``anyOf``/``oneOf`` union, an array of
+    objects, an enum or an ``additionalProperties`` object all project onto the
+    values the published schema advertises, so a conforming client's argument
+    reaches the tool body. Objects project onto ``dict[str, Any]`` — the action's
+    own ``Input`` model does the real validation, so this model must accept
+    whatever it accepts and coerce nothing (a string for an object arm stays
+    invalid).
+
+    A property whose schema cannot be expressed stops the tool at mount time:
+    publishing a parameter no conforming value fits is worse than refusing to
+    publish it.
+    """
+    projection = SchemaProjection(schema)
+    subject = f"MCP tool {tool!r}" if tool else "the MCP argument model"
     required = set(schema.get("required", []))
-    for name, prop in schema.get("properties", {}).items():
-        kind = schema_type(prop)
-        annotation: Any = {
-            "string": str,
-            "integer": int,
-            "number": float,
-            "boolean": bool,
-            "array": list[Any],
-            "object": dict[str, Any],
-        }.get(kind, Any)
-        if name in required:
-            default: Any = ...
-        else:
-            default = prop.get("default")
+    fields: dict[str, Any] = {}
+    for name, raw in (schema.get("properties") or {}).items():
+        prop: Mapping[str, Any] = raw if isinstance(raw, Mapping) else {}
+        try:
+            annotation: Any = projection.annotation(raw, path=str(name))
+        except SchemaProjectionError as exc:
+            raise ConfigurationError(
+                f"{subject} cannot express the published schema of {name!r}: "
+                f"{exc.reason} (at {exc.path})",
+                details={"tool": tool, "field": str(name), "subschema": exc.subschema},
+            ) from exc
+        default: Any = ... if name in required else prop.get("default")
         fields[name] = (annotation, Field(default, description=prop.get("description")))
     base = _OpenArgs if schema.get("additionalProperties") else ArgModelBase
     return create_model("AgentplaneToolArgs", __base__=base, **fields)

@@ -85,14 +85,56 @@ def test_a_required_field_cannot_have_a_default() -> None:
 
 
 def test_schema_type_resolves_optional_and_container_properties() -> None:
-    from rhosocial.agentplane import schema_type
+    from rhosocial.agentplane import SchemaProjectionError, schema_type
 
     assert schema_type({"type": "string"}) == "string"
     assert schema_type({"anyOf": [{"type": "integer"}, {"type": "null"}]}) == "integer"
     assert schema_type({"anyOf": [{"type": "null"}, {"type": "array", "items": {}}]}) == "array"
     assert schema_type({"properties": {"a": {"type": "string"}}}) == "object"
     assert schema_type({"additionalProperties": {"type": "string"}}) == "object"
-    assert schema_type({}) == "string"
+    # ``{}`` accepts any value: typing it "string" refused the object the schema
+    # allows, which is the bug this resolution exists to prevent.
+    assert schema_type({}) == "any"
+
+    document = {"$defs": {"Draft": {"type": "object", "properties": {"e": {}}}}}
+    assert (
+        schema_type({"anyOf": [{"$ref": "#/$defs/Draft"}, {"type": "null"}]}, document) == "object"
+    )
+    # The property alone carries no definitions, so a reference cannot resolve.
+    with pytest.raises(SchemaProjectionError):
+        schema_type({"$ref": "#/$defs/Draft"})
+
+
+def test_the_projection_refuses_a_shape_no_type_expresses() -> None:
+    from rhosocial.agentplane import SchemaProjection, SchemaProjectionError
+
+    projection = SchemaProjection({"$defs": {"A": {"type": "string", "enum": ["x"]}}})
+    with pytest.raises(SchemaProjectionError) as raised:
+        projection.annotation({"not": {"type": "object"}}, path="cursor")
+    assert "not" in str(raised.value)
+    assert "cursor" in str(raised.value)
+
+
+def test_the_projection_refuses_a_reference_cycle() -> None:
+    from rhosocial.agentplane import SchemaProjection, SchemaProjectionError
+
+    document = {"$defs": {"Loop": {"type": "array", "items": {"$ref": "#/$defs/Loop"}}}}
+    with pytest.raises(SchemaProjectionError):
+        SchemaProjection(document).annotation({"$ref": "#/$defs/Loop"})
+
+
+def test_the_projection_turns_enums_and_unions_into_exact_types() -> None:
+    from rhosocial.agentplane import SchemaProjection
+
+    projection = SchemaProjection()
+    assert projection.kind({"enum": ["fast", "slow"]}) == "string"
+    assert projection.kind({"const": "fast"}) == "string"
+    assert projection.kind({"type": ["integer", "null"]}) == "integer"
+    assert projection.kind({"type": "array", "items": {"type": "string"}}) == "array"
+    assert projection.kind({"type": "object", "additionalProperties": True}) == "object"
+    assert projection.kind(True) == "any"
+    assert projection.annotation({"type": "array", "items": {"type": "string"}}) == list[str]
+    assert projection.annotation({"type": "null"}) is type(None)
 
 
 def test_pydantic_input_is_the_recommended_model() -> None:
