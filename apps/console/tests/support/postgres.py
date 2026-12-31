@@ -1,14 +1,15 @@
 # apps/console/tests/support/postgres.py
 
-"""The console's PostgreSQL test scenarios.
+"""The console's PostgreSQL scenarios, shaped like the activerecord backends.
 
-A scenario describes a **server** only; the console tests own the database they
-run against (``agentplane_console_test``) and drop it when the session ends.
-Maintenance connections use the ``postgres`` database every server ships with,
-because a connection cannot drop the database it is using.
+A scenario is one server plus ``reset_database``: the test directory derives a
+database name, the support code creates it with the library's own connection
+classes, and the fixtures own the schema (tables created and dropped per test
+through the typed DDL declarations).
 
-The scenario file is read from ``CONSOLE_POSTGRES_SCENARIOS_CONFIG_PATH`` or
-``tests/config/postgres_scenarios.yaml``; values support ``${ENV_VAR}``.
+The scenario file is read from ``CONSOLE_POSTGRES_SCENARIOS_CONFIG_PATH``, then a
+git-ignored ``postgres_scenarios.local.yaml`` beside the tracked one, then the
+tracked file. Values support ``${VAR}`` and ``${VAR:-fallback}``.
 """
 
 from __future__ import annotations
@@ -20,7 +21,10 @@ from pathlib import Path
 from typing import Any
 
 import yaml
-from rhosocial.activerecord.backend.impl.postgres.backend import AsyncPostgresBackend
+from rhosocial.activerecord.backend.impl.postgres.backend import (
+    AsyncPostgresBackend,
+    PostgresBackend,
+)
 from rhosocial.activerecord.backend.impl.postgres.config import PostgresConnectionConfig
 from rhosocial.activerecord.backend.options import ExecutionOptions
 from rhosocial.activerecord.backend.schema import StatementType
@@ -30,34 +34,25 @@ ENV_NAME = "CONSOLE_POSTGRES_SCENARIOS_CONFIG_PATH"
 #: The tracked default; it is public, so it never names a private server.
 DEFAULT_PATH = Path(__file__).resolve().parents[1] / "config" / "postgres_scenarios.yaml"
 
+#: The database every PostgreSQL server ships with, for server-level work.
+MAINTENANCE_DATABASE = "postgres"
+
+DDL = ExecutionOptions(stmt_type=StatementType.DDL)
+
+#: ``database`` and ``enabled`` configure the tests, not libpq.
+SERVER_ONLY_KEYS = ("database", "enabled")
+
+#: ``${NAME}`` and ``${NAME:-fallback}`` in the scenario file.
+_EXPANSION = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)(?::-([^}]*))?\}")
+
 
 def config_path() -> Path:
-    """The scenario file to read: environment, then a local override, then the default.
-
-    ``postgres_scenarios.local.yaml`` next to the tracked file is git-ignored and
-    is where a developer's own server lives.
-    """
+    """The scenario file to read: environment, then a local override, then the default."""
     override = os.environ.get(ENV_NAME)
     if override:
         return Path(override)
     local = DEFAULT_PATH.with_name(DEFAULT_PATH.name.replace(".yaml", ".local.yaml"))
     return local if local.exists() else DEFAULT_PATH
-
-
-CONFIG_PATH = config_path()
-
-#: The database these tests own on the scenario's server.
-DATABASE = "agentplane_console_test"
-#: The database every PostgreSQL server has, for server-level connections.
-MAINTENANCE_DATABASE = "postgres"
-
-DDL_OPTIONS = ExecutionOptions(stmt_type=StatementType.DDL)
-
-#: ``database`` and ``enabled`` are not connection parameters.
-SERVER_ONLY_KEYS = ("database", "enabled")
-
-#: ``${NAME}`` and ``${NAME:-fallback}`` in the scenario file.
-_EXPANSION = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)(?::-([^}]*))?\}")
 
 
 def expand(text: str) -> str:
@@ -70,20 +65,23 @@ def expand(text: str) -> str:
     return _EXPANSION.sub(replace, text)
 
 
-def load_scenarios(path: Path = CONFIG_PATH) -> dict[str, dict[str, Any]]:
-    """One server-parameter dict per scenario, environment-expanded."""
-    text = expand(path.read_text(encoding="utf-8"))
-    data = yaml.safe_load(text) or {}
-    entries = data.get("scenarios")
-    if not entries:
-        raise ValueError(f"{path} defines no scenarios")
-    return {
-        name: {key: value for key, value in entry.items() if key not in SERVER_ONLY_KEYS}
-        for name, entry in entries.items()
-    }
+class ScenarioConfig:
+    """One scenario entry, environment-expanded."""
+
+    @staticmethod
+    def load(path: Path | None = None) -> dict[str, dict[str, Any]]:
+        target = path or config_path()
+        data = yaml.safe_load(expand(target.read_text(encoding="utf-8"))) or {}
+        entries = data.get("scenarios")
+        if not entries:
+            raise ValueError(f"{target} defines no scenarios")
+        return {
+            name: {key: value for key, value in entry.items() if key not in SERVER_ONLY_KEYS}
+            for name, entry in entries.items()
+        }
 
 
-SCENARIO_MAP = load_scenarios()
+SCENARIO_MAP = ScenarioConfig.load()
 SCENARIOS = tuple(SCENARIO_MAP)
 
 
@@ -94,25 +92,30 @@ def identifier(name: str) -> str:
 
 @dataclass(frozen=True)
 class PostgresScenario:
-    """One server plus the console's test database on it."""
+    """One server plus the backend classes; the test directory supplies the name."""
 
     name: str
     server: dict[str, Any]
-    database: str = DATABASE
+    backend_class: Any = PostgresBackend
+    async_backend_class: Any = AsyncPostgresBackend
 
-    def server_backend(self) -> Any:
-        """A connected asynchronous backend on the maintenance database."""
-        return AsyncPostgresBackend(
+    def make_config(self, database: str) -> Any:
+        """The connection configuration for one database on this server."""
+        return PostgresConnectionConfig(**self.server, database=database)
+
+    def reset_database(self, database: str) -> None:
+        """Drop and recreate ``database``, the way the activerecord tests do."""
+        backend = self.backend_class(
             connection_config=PostgresConnectionConfig(**self.server, database=MAINTENANCE_DATABASE)
         )
-
-    def config(self) -> PostgresConnectionConfig:
-        """The connection configuration of the console's test database."""
-        return PostgresConnectionConfig(**self.server, database=self.database)
-
-    def backend(self, config: Any = None) -> AsyncPostgresBackend:
-        """One unconnected asynchronous backend on the console test database."""
-        return AsyncPostgresBackend(connection_config=config or self.config())
+        backend.connect()
+        try:
+            backend.execute(
+                f"DROP DATABASE IF EXISTS {identifier(database)} WITH (FORCE)", (), options=DDL
+            )
+            backend.execute(f"CREATE DATABASE {identifier(database)}", (), options=DDL)
+        finally:
+            backend.disconnect()
 
 
 def scenario(name: str | None = None) -> PostgresScenario:
@@ -122,4 +125,26 @@ def scenario(name: str | None = None) -> PostgresScenario:
         server = SCENARIO_MAP[selected]
     except KeyError:
         raise KeyError(f"unknown PostgreSQL scenario {selected!r}") from None
-    return PostgresScenario(selected, server)
+    return PostgresScenario(name=selected, server=server)
+
+
+def all_scenarios() -> tuple[PostgresScenario, ...]:
+    """Every declared scenario, in file order."""
+    return tuple(
+        PostgresScenario(name=name, server=server) for name, server in SCENARIO_MAP.items()
+    )
+
+
+__all__ = [
+    "DDL",
+    "ENV_NAME",
+    "SCENARIO_MAP",
+    "SCENARIOS",
+    "PostgresScenario",
+    "ScenarioConfig",
+    "all_scenarios",
+    "config_path",
+    "expand",
+    "identifier",
+    "scenario",
+]

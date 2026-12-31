@@ -12,7 +12,6 @@ from __future__ import annotations
 import json
 import sys
 from collections.abc import AsyncIterator
-from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -23,9 +22,6 @@ from cryptography.fernet import Fernet
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 from pydantic_settings import BaseSettings, SettingsConfigDict  # noqa: E402
-from rhosocial.activerecord.backend.impl.postgres.backend import (  # noqa: E402
-    AsyncPostgresBackend,
-)
 from rhosocial.agentplane_console.cli import ConsoleCommand  # noqa: E402
 from rhosocial.agentplane_console.config import (  # noqa: E402
     AsyncSystemSetting,
@@ -34,68 +30,16 @@ from rhosocial.agentplane_console.config import (  # noqa: E402
     SecretCodec,
     SecretUnavailableError,
 )
-from rhosocial.agentplane_console.schema import SchemaProvisioner  # noqa: E402
 from rhosocial.agentplane_console.settings import ConsoleSettings  # noqa: E402
 from rhosocial.user.audit.models import AsyncAuditLog  # noqa: E402
 
-# The identity models register first: the audit row references ``users``, and
-# the schema builder creates tables in registration order.
-from rhosocial.user.identity.models import AsyncUser  # noqa: E402, F401
-from rhosocial.user.schema import create_all_async, drop_all_async  # noqa: E402
 
-from .support.postgres import (  # noqa: E402
-    DDL_OPTIONS,
-    identifier,
-    scenario,
-)
-
-
-@pytest_asyncio.fixture
-async def backend() -> AsyncIterator[Any]:
-    """A database with the identity schema and the console's table deployed once."""
-    current = scenario()
-    admin = current.server_backend()
-    await admin.connect()
-    try:
-        await admin.execute(
-            f"DROP DATABASE IF EXISTS {identifier(current.database)} WITH (FORCE)",
-            (),
-            options=DDL_OPTIONS,
-        )
-        await admin.execute(
-            f"CREATE DATABASE {identifier(current.database)}",
-            (),
-            options=DDL_OPTIONS,
-        )
-    finally:
-        await admin.disconnect()
-    # The schema travels in the connection configuration, as the console's
-    # settings do; the identity DDL qualifies its foreign keys with it.
-    config = replace(current.config(), default_schema="public")
-    storage = current.backend(config)
-    await storage.connect()
-    await AsyncSystemSetting.configure(config, AsyncPostgresBackend)
-    await AsyncUser.configure(config, AsyncPostgresBackend)
-    AsyncAuditLog.__backend__ = storage
-    await create_all_async(storage, sources=(AsyncUser, AsyncAuditLog), schema="public")
-    assert await SchemaProvisioner(storage).provision() is True
-    try:
-        yield storage
-    finally:
-        await drop_all_async(storage, sources=(AsyncUser, AsyncAuditLog), schema="public")
-        for model in ConfigStore.MODELS:
-            model.__backend__ = None
-        await storage.disconnect()
-        admin = current.server_backend()
-        await admin.connect()
-        try:
-            await admin.execute(
-                f"DROP DATABASE IF EXISTS {identifier(current.database)} WITH (FORCE)",
-                (),
-                options=DDL_OPTIONS,
-            )
-        finally:
-            await admin.disconnect()
+@pytest_asyncio.fixture(loop_scope="session")
+async def backend(database: Any) -> AsyncIterator[Any]:
+    """The session database, with the models bound to it for this test."""
+    AsyncSystemSetting.__backend__ = database
+    await AsyncSystemSetting.configure(database.connection_config, type(database))
+    yield database
 
 
 def _codec() -> SecretCodec:
@@ -104,8 +48,9 @@ def _codec() -> SecretCodec:
 
 async def test_the_deployment_is_idempotent(backend: Any) -> None:
     """A second deployment writes nothing: the introspector guard decides."""
-    assert await SchemaProvisioner(backend).provision() is False
+    from rhosocial.agentplane_console.schema import SchemaProvisioner
 
+    assert await SchemaProvisioner(backend).provision() is False
     assert await AsyncSystemSetting.query().count() == 0
 
 

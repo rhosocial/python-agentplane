@@ -1,20 +1,14 @@
 # apps/console/tests/test_schema_provisioning.py
 """The console's deployment step: create ``system_settings`` once, on PostgreSQL.
 
-The console targets PostgreSQL only, so these tests run against the scenario in
-``tests/config/postgres_scenarios.yaml``. The database is created here and
-dropped when the session ends; each test starts with the table absent, because
-the provisioning step is exactly "create it when it is not there".
-
-PostgreSQL refuses ``CREATE TABLE IF NOT EXISTS``, so the idempotency lives in
-the provisioning step (an introspector guard), not in the clause: a second run
-answers "already present" and writes nothing.
+The database and the per-test schema come from ``conftest.py``; this file only
+asks the provisioning step what it answers when the table is absent and when it
+is present.
 """
 
 from __future__ import annotations
 
 import sys
-from collections.abc import AsyncIterator
 from pathlib import Path
 from typing import Any
 
@@ -28,62 +22,17 @@ from rhosocial.agentplane_console.schema import (  # noqa: E402
     SchemaProvisioner,
 )
 
-from .support.postgres import (  # noqa: E402
-    DDL_OPTIONS,
-    PostgresScenario,
-    identifier,
-    scenario,
-)
+from .support.postgres import DDL  # noqa: E402
 
 
-@pytest.fixture(scope="session")
-def postgres_scenario() -> PostgresScenario:
-    """One scenario with a freshly created console database."""
-    current = scenario()
-    admin = current.server_backend()
-    admin.connect()
-    try:
-        admin.execute(
-            f"DROP DATABASE IF EXISTS {identifier(current.database)} WITH (FORCE)",
-            (),
-            options=DDL_OPTIONS,
-        )
-        admin.execute(
-            f"CREATE DATABASE {identifier(current.database)}",
-            (),
-            options=DDL_OPTIONS,
-        )
-    finally:
-        admin.disconnect()
-    try:
-        yield current
-    finally:
-        admin.connect()
-        try:
-            admin.execute(
-                f"DROP DATABASE IF EXISTS {identifier(current.database)} WITH (FORCE)",
-                (),
-                options=DDL_OPTIONS,
-            )
-        finally:
-            admin.disconnect()
-
-
-@pytest_asyncio.fixture
-async def backend(postgres_scenario: PostgresScenario) -> AsyncIterator[Any]:
-    """A connected PostgreSQL backend with the console table absent."""
-    storage = postgres_scenario.backend()
-    await storage.connect()
-    try:
-        await storage.execute(
-            f"DROP TABLE IF EXISTS {identifier('system_settings')}",
-            (),
-            options=DDL_OPTIONS,
-        )
-        storage.introspector.clear_cache()
-        yield storage
-    finally:
-        await storage.disconnect()
+@pytest_asyncio.fixture(loop_scope="session")
+async def empty_table(database: Any):
+    """The session database with the console table dropped."""
+    definitions = SchemaModules.for_dialect(database.dialect)
+    sql, params = definitions.system_settings_drop(database.dialect).to_sql()
+    await database.execute(sql, params, options=DDL)
+    database.introspector.clear_cache()
+    return database
 
 
 class TestSchemaModules:
@@ -99,15 +48,14 @@ class TestSchemaModules:
 
 
 class TestSchemaProvisioner:
-    async def test_the_first_run_creates_the_table(self, backend: Any) -> None:
-        assert await SchemaProvisioner(backend).provision() is True
-        assert await backend.introspector.table_exists("system_settings")
+    async def test_the_first_run_creates_the_table(self, empty_table: Any) -> None:
+        assert await SchemaProvisioner(empty_table).provision() is True
+        assert await empty_table.introspector.table_exists("system_settings")
 
-    async def test_the_second_run_writes_nothing(self, backend: Any) -> None:
-        assert await SchemaProvisioner(backend).provision() is True
+    async def test_the_second_run_writes_nothing(self, empty_table: Any) -> None:
+        assert await SchemaProvisioner(empty_table).provision() is True
+        assert await SchemaProvisioner(empty_table).provision() is False
+        assert await empty_table.introspector.table_exists("system_settings")
 
-        assert await SchemaProvisioner(backend).provision() is False
-        assert await backend.introspector.table_exists("system_settings")
-
-    async def test_the_table_name_comes_from_the_backends_module(self, backend: Any) -> None:
-        assert SchemaProvisioner(backend).table_name == "system_settings"
+    async def test_the_table_name_comes_from_the_backends_module(self, empty_table: Any) -> None:
+        assert SchemaProvisioner(empty_table).table_name == "system_settings"
