@@ -12,6 +12,7 @@ from __future__ import annotations
 import json
 import sys
 from collections.abc import AsyncIterator
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -68,17 +69,20 @@ async def backend() -> AsyncIterator[Any]:
         )
     finally:
         await admin.disconnect()
-    storage = current.backend()
+    # The schema travels in the connection configuration, as the console's
+    # settings do; the identity DDL qualifies its foreign keys with it.
+    config = replace(current.config(), default_schema="public")
+    storage = current.backend(config)
     await storage.connect()
-    await AsyncSystemSetting.configure(current.config(), AsyncPostgresBackend)
-    await AsyncUser.configure(current.config(), AsyncPostgresBackend)
+    await AsyncSystemSetting.configure(config, AsyncPostgresBackend)
+    await AsyncUser.configure(config, AsyncPostgresBackend)
     AsyncAuditLog.__backend__ = storage
-    await create_all_async(storage)
+    await create_all_async(storage, schema="public")
     assert await SchemaProvisioner(storage).provision() is True
     try:
         yield storage
     finally:
-        await drop_all_async(storage)
+        await drop_all_async(storage, schema="public")
         for model in ConfigStore.MODELS:
             model.__backend__ = None
         await storage.disconnect()

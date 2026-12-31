@@ -110,9 +110,9 @@ class PostgresScenario:
         """The connection configuration of the console's test database."""
         return PostgresConnectionConfig(**self.server, database=self.database)
 
-    def backend(self) -> AsyncPostgresBackend:
+    def backend(self, config: Any = None) -> AsyncPostgresBackend:
         """One unconnected asynchronous backend on the console test database."""
-        return AsyncPostgresBackend(connection_config=self.config())
+        return AsyncPostgresBackend(connection_config=config or self.config())
 
 
 def scenario(name: str | None = None) -> PostgresScenario:
