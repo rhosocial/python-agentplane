@@ -38,7 +38,6 @@ from rhosocial.user.audit.models import AsyncAuditLog  # noqa: E402
 async def backend(database: Any) -> AsyncIterator[Any]:
     """The session database, with the models bound to it for this test."""
     AsyncSystemSetting.__backend__ = database
-    await AsyncSystemSetting.configure(database.connection_config, type(database))
     yield database
 
 
