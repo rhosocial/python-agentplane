@@ -124,6 +124,9 @@ class TaskSpaceRuntime:
             model_id=request.model_id,
             tool_specs_hash=request.tool_specs_hash,
             code_version=request.code_version,
+            prepared_ref=request.prepared_ref,
+            template_hash=request.template_hash,
+            prepared_reused=request.prepared_reused,
         )
         command = TaskRunOpen(
             agent_id=self._agent_id,
@@ -137,6 +140,8 @@ class TaskSpaceRuntime:
             expires_at=expires_at,
             manifest=manifest,
             permissions=permissions,
+            template_id=request.template_id,
+            prepared_ref=request.prepared_ref,
         )
         return self._store.open(command)
 

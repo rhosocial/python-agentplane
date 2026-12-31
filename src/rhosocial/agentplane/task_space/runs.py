@@ -468,6 +468,12 @@ class TaskExecutionManifest(TaskSpaceModel):
     The version/content hash binds the task-space definition. The optional
     fields identify the prompt template, model, tool-spec digest and code
     revision the host executes with; they are opaque strings to the framework.
+
+    When the run reuses a published template, ``prepared_ref`` names the
+    prepared artifact the run executes from, ``template_hash`` digests the
+    template content it was prepared from and ``prepared_reused`` records that
+    an existing preparation was reused instead of building a new one. These
+    stay typed fields: reuse is never a loose flag inside a payload dictionary.
     """
 
     agent_id: str = Field(pattern=AGENT_ID_PATTERN)
@@ -479,6 +485,16 @@ class TaskExecutionManifest(TaskSpaceModel):
     model_id: str = ""
     tool_specs_hash: str = ""
     code_version: str = ""
+    prepared_ref: str = ""
+    template_hash: str = ""
+    prepared_reused: StrictBool = False
+
+    @field_validator("prepared_ref", "template_hash")
+    @classmethod
+    def _template_text_is_not_blank(cls, value: str) -> str:
+        if value and not value.strip():
+            raise ValueError("manifest template identifiers must not be blank when given")
+        return value
 
 
 class TaskRun(TaskSpaceModel):
@@ -498,6 +514,8 @@ class TaskRun(TaskSpaceModel):
     expires_at: AwareDatetime
     manifest: TaskExecutionManifest
     permissions: TaskPermissionSnapshot
+    template_id: str = ""
+    prepared_ref: str = ""
     wait: TaskWait | None = None
     artifacts: tuple[TaskArtifactRef, ...] = ()
     revision: StrictInt = Field(default=0, ge=0)
@@ -507,6 +525,13 @@ class TaskRun(TaskSpaceModel):
     failure: str | None = None
     finished_at: AwareDatetime | None = None
 
+    @field_validator("template_id", "prepared_ref")
+    @classmethod
+    def _template_text_is_not_blank(cls, value: str) -> str:
+        if value and not value.strip():
+            raise ValueError("run template identifiers must not be blank when given")
+        return value
+
     @model_validator(mode="after")
     def _record_is_consistent(self) -> TaskRun:
         if (
@@ -514,6 +539,7 @@ class TaskRun(TaskSpaceModel):
             or self.manifest.space_version != self.space_version
             or self.manifest.content_hash != self.content_hash
             or self.manifest.task_type_id != self.task_type_id
+            or self.manifest.prepared_ref != self.prepared_ref
         ):
             raise ValueError("run manifest does not match the run binding")
         if self.manifest.created_at != self.created_at:
@@ -580,6 +606,15 @@ class TaskRunOpen(TaskSpaceModel):
     expires_at: AwareDatetime
     manifest: TaskExecutionManifest
     permissions: TaskPermissionSnapshot
+    template_id: str = ""
+    prepared_ref: str = ""
+
+    @field_validator("template_id", "prepared_ref")
+    @classmethod
+    def _template_text_is_not_blank(cls, value: str) -> str:
+        if value and not value.strip():
+            raise ValueError("open template identifiers must not be blank when given")
+        return value
 
     @model_validator(mode="after")
     def _open_is_consistent(self) -> TaskRunOpen:
@@ -591,6 +626,7 @@ class TaskRunOpen(TaskSpaceModel):
             or self.manifest.content_hash != self.content_hash
             or self.manifest.task_type_id != self.task_type_id
             or self.manifest.created_at != self.created_at
+            or self.manifest.prepared_ref != self.prepared_ref
         ):
             raise ValueError("open manifest does not match the open binding")
         if (

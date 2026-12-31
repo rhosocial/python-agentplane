@@ -108,6 +108,8 @@ def sample_definition(
     max_tool_calls: int = 2,
     allowed_tools: tuple[str, ...] = ("search",),
     allowed_scopes: tuple[str, ...] = ("repo:read", "repo:write"),
+    catalog_version: str = "",
+    variable_slots: tuple[str, ...] = (),
 ) -> TaskSpaceDefinition:
     workflow = TaskWorkflow(
         entry_step_id="gather",
@@ -149,6 +151,8 @@ def sample_definition(
             max_steps=max_steps,
             max_tool_calls=max_tool_calls,
         ),
+        catalog_version=catalog_version,
+        variable_slots=variable_slots,
     )
     return TaskSpaceDefinition(agent_id=agent_id, title=title, task_types=(task_type,))
 
@@ -894,8 +898,12 @@ async def test_async_runtime_adapters_follow_the_same_rules() -> None:
             subject="alice",
             parameters={"repo": "acme/app"},
             user_scopes=("repo:read", "repo:write"),
+            template_id="tpl-change",
+            prepared_ref="prepared-async-1",
         )
     )
+    assert run.template_id == "tpl-change"
+    assert run.manifest.prepared_ref == "prepared-async-1"
     results = await asyncio.gather(
         runtime.start(run.run_id, expected_revision=0),
         runtime.start(run.run_id, expected_revision=0),
@@ -1405,3 +1413,190 @@ async def test_async_intake_wait_and_step_records() -> None:
     events = await runtime.events_after(run.run_id, 0, limit=20)
     assert [event.seq for event in events] == list(range(1, len(events) + 1))
     assert isinstance(events[2].payload, TaskWaitingInputEventPayload)
+
+
+def test_task_type_declares_catalog_version_and_variable_slots() -> None:
+    slotted = sample_definition(
+        catalog_version="nlq-2027-01",
+        variable_slots=("repo", "count"),
+    ).task_types[0]
+    assert slotted.catalog_version == "nlq-2027-01"
+    assert slotted.variable_slots == ("repo", "count")
+    assert slotted.declared_overrides({"count": 3, "repo": "acme/app"}) == {
+        "count": 3,
+        "repo": "acme/app",
+    }
+    assert slotted.declared_overrides({}) == {}
+    with pytest.raises(ValidationError):
+        slotted.declared_overrides({"label": "prod"})
+
+    base = slotted.model_dump()
+    for broken in (
+        {**base, "variable_slots": ("repo", "ghost")},
+        {**base, "variable_slots": ("repo", "repo")},
+        {**base, "variable_slots": (" ",)},
+        {**base, "catalog_version": "   "},
+    ):
+        with pytest.raises(PydanticValidationError):
+            TaskTypeSpec.model_validate(broken)
+
+    plain = sample_definition().task_types[0]
+    assert plain.catalog_version == ""
+    assert plain.variable_slots == ()
+    with pytest.raises(ValidationError):
+        plain.declared_overrides({"repo": "acme/app"})
+    assert (
+        sample_definition().content_hash
+        != sample_definition(variable_slots=("repo", "count")).content_hash
+    )
+
+
+def test_intake_applies_overrides_only_to_declared_variable_slots() -> None:
+    catalog = activated_catalog(make_version(1, variable_slots=("repo", "count")))
+    version = catalog.get("agent-1", 1)
+    assert version is not None
+    task_type = version.definition.task_types[0]
+    assert task_type.variable_slots == ("repo", "count")
+
+    intake = TaskIntake.start(
+        agent_id="agent-1",
+        subject="alice",
+        prompt="reuse the published change template for acme/app",
+        created_at=T0,
+    )
+    candidate = TaskCandidate(
+        task_type_id="change",
+        parameters={"repo": "acme/app"},
+        template_id="tpl-change",
+        prepared_ref="prepared-7",
+        overrides={"count": 3},
+    )
+    ready = intake.submit(candidate, version=version, at=T0)
+    assert ready.parameters == {"repo": "acme/app", "count": 3}
+    assert ready.template_id == "tpl-change"
+    assert ready.prepared_ref == "prepared-7"
+    assert ready.overrides == {"count": 3}
+    assert ready.candidate == candidate
+
+    with pytest.raises(ValidationError):
+        intake.submit(
+            TaskCandidate(
+                task_type_id="change",
+                parameters={"repo": "acme/app"},
+                overrides={"label": "prod"},
+            ),
+            version=version,
+            at=T0,
+        )
+    assert intake.status is TaskIntakeStatus.COLLECTING
+    for invalid in ({"count": [1, 2]}, {"count": {"value": 1}}):
+        with pytest.raises(PydanticValidationError):
+            TaskCandidate(task_type_id="change", overrides=invalid)
+
+    # The pinned template fields stay put once the intake is ready.
+    with pytest.raises(PydanticValidationError):
+        ready.template_id = "tpl-other"
+    with pytest.raises(PydanticValidationError):
+        ready.overrides = {"count": 9}
+
+    with pytest.raises(ValidationError):
+        TaskOpenRequest.from_intake(ready)
+    request = TaskOpenRequest.from_intake(ready, task_type=task_type, user_scopes=("repo:read",))
+    assert request.template_id == "tpl-change"
+    assert request.prepared_ref == "prepared-7"
+    assert request.parameters == {"repo": "acme/app", "count": 3}
+    assert request.expected_version == 1
+    with pytest.raises(ValidationError):
+        TaskOpenRequest.from_intake(ready, task_type=sample_definition().task_types[0])
+    other_type = TaskTypeSpec.model_validate({**task_type.model_dump(), "task_type_id": "other"})
+    with pytest.raises(ValidationError):
+        TaskOpenRequest.from_intake(ready, task_type=other_type)
+
+    store = InMemoryTaskRunStore()
+    runtime = TaskSpaceRuntime(
+        agent_id="agent-1",
+        catalog=catalog,
+        store=store,
+        clock=FixedClock(instant=T0),
+    )
+    opened = runtime.open(request)
+    assert opened.template_id == "tpl-change"
+    assert opened.prepared_ref == "prepared-7"
+    assert opened.manifest.prepared_ref == "prepared-7"
+    assert opened.parameters == {"repo": "acme/app", "count": 3}
+    attached = ready.attach_run(opened, at=T0)
+    assert attached.status is TaskIntakeStatus.OPENED
+    assert attached.run_id == opened.run_id
+
+    drifted = runtime.open(
+        TaskOpenRequest(
+            task_type_id="change",
+            subject="alice",
+            parameters={"repo": "acme/app", "count": 3},
+            prepared_ref="prepared-8",
+        )
+    )
+    with pytest.raises(ValidationError):
+        ready.attach_run(drifted, at=T0)
+
+
+def test_run_pins_template_binding_and_refuses_later_changes() -> None:
+    catalog = activated_catalog()
+    store = InMemoryTaskRunStore()
+    runtime = TaskSpaceRuntime(
+        agent_id="agent-1",
+        catalog=catalog,
+        store=store,
+        clock=FixedClock(instant=T0),
+    )
+    run = runtime.open(
+        TaskOpenRequest(
+            task_type_id="change",
+            subject="alice",
+            parameters={"repo": "acme/app"},
+            template_id="tpl-change",
+            prepared_ref="prepared-7",
+            template_hash="tpl-hash-1",
+            prepared_reused=True,
+        )
+    )
+    assert run.template_id == "tpl-change"
+    assert run.prepared_ref == "prepared-7"
+    assert run.manifest.prepared_ref == "prepared-7"
+    assert run.manifest.template_hash == "tpl-hash-1"
+    assert run.manifest.prepared_reused is True
+    assert TaskRun.from_json(json.loads(json.dumps(run.to_json()))) == run
+
+    started = runtime.start(run.run_id, expected_revision=0)
+    hashed = TaskRun.model_validate(
+        {
+            **started.model_dump(),
+            "content_hash": "b" * 64,
+            "manifest": {**started.manifest.model_dump(), "content_hash": "b" * 64},
+        }
+    )
+    with pytest.raises(ValidationError):
+        store.commit(TaskRunCommit(run=hashed, expected_revision=started.revision))
+
+    # A template change is refused exactly like a hash change.
+    retemplated = TaskRun.model_validate({**started.model_dump(), "template_id": "tpl-other"})
+    with pytest.raises(ValidationError):
+        store.commit(TaskRunCommit(run=retemplated, expected_revision=started.revision))
+
+    with pytest.raises(PydanticValidationError):
+        TaskRun.model_validate({**started.model_dump(), "prepared_ref": "prepared-8"})
+    reprepared = TaskRun.model_validate(
+        {
+            **started.model_dump(),
+            "prepared_ref": "prepared-8",
+            "manifest": {**started.manifest.model_dump(), "prepared_ref": "prepared-8"},
+        }
+    )
+    with pytest.raises(ValidationError):
+        store.commit(TaskRunCommit(run=reprepared, expected_revision=started.revision))
+
+    kept = store.get(run.run_id)
+    assert kept is not None and kept.revision == started.revision
+    assert kept.template_id == "tpl-change"
+    assert kept.prepared_ref == "prepared-7"
+    assert kept.manifest.template_hash == "tpl-hash-1"

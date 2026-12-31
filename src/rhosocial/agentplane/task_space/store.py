@@ -42,6 +42,8 @@ _IMMUTABLE_RUN_FIELDS = (
     "expires_at",
     "manifest",
     "permissions",
+    "template_id",
+    "prepared_ref",
 )
 
 
@@ -72,6 +74,8 @@ class TaskRunLedger:
             expires_at=request.expires_at,
             manifest=request.manifest,
             permissions=request.permissions,
+            template_id=request.template_id,
+            prepared_ref=request.prepared_ref,
         )
         stored = run.model_copy(deep=True)
         self._runs[run_id] = stored

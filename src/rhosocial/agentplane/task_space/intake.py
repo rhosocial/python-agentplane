@@ -15,6 +15,7 @@ session that holds the raw conversation messages.
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from datetime import datetime
 from enum import Enum
 from typing import Any
@@ -46,6 +47,11 @@ class TaskCandidate(TaskSpaceModel):
     declared task type and parameter values. ``missing`` and ``ambiguous`` are
     the model's signal that clarification is still needed; ``questions`` are
     the questions it proposes to ask the user.
+
+    When the prompt reuses a published template, the candidate also proposes
+    ``template_id`` and the ``prepared_ref`` of a prepared artifact. Its
+    ``overrides`` may only name declared ``variable_slots`` and may hold JSON
+    scalars; the task type decides which of them are accepted.
     """
 
     task_type_id: str = Field(pattern=TASK_TYPE_ID_PATTERN)
@@ -53,12 +59,32 @@ class TaskCandidate(TaskSpaceModel):
     missing: tuple[str, ...] = ()
     ambiguous: bool = False
     questions: tuple[str, ...] = ()
+    template_id: str = ""
+    prepared_ref: str = ""
+    overrides: Mapping[str, Any] = Field(default_factory=dict)
 
     @field_validator("missing", "questions")
     @classmethod
     def _no_blank_items(cls, value: tuple[str, ...]) -> tuple[str, ...]:
         if any(not item.strip() for item in value):
             raise ValueError("candidate clarification text must not be blank")
+        return value
+
+    @field_validator("template_id", "prepared_ref")
+    @classmethod
+    def _template_text_is_not_blank(cls, value: str) -> str:
+        if value and not value.strip():
+            raise ValueError("candidate template identifiers must not be blank when given")
+        return value
+
+    @field_validator("overrides")
+    @classmethod
+    def _overrides_are_json_scalars(cls, value: Mapping[str, Any]) -> Mapping[str, Any]:
+        for name, item in value.items():
+            if not isinstance(name, str) or not name.strip():
+                raise ValueError("candidate override names must be non-empty strings")
+            if item is not None and not isinstance(item, (str, int, float, bool)):
+                raise ValueError(f"candidate override {name!r} must hold a JSON scalar")
         return value
 
     @property
@@ -104,6 +130,10 @@ class TaskIntake(TaskSpaceModel):
     name the run created from them; ``abandoned`` intakes were dropped before
     opening. Only ``ready`` intakes carry task parameters, and only ``opened``
     intakes carry a ``run_id``.
+
+    A ready intake also pins ``template_id``, ``prepared_ref`` and the accepted
+    ``overrides``, so the run it opens is reproducible from the same template
+    and the same prepared artifact.
     """
 
     intake_id: UUID = Field(default_factory=uuid4)
@@ -118,9 +148,29 @@ class TaskIntake(TaskSpaceModel):
     content_hash: str | None = Field(default=None, pattern=HEX_DIGEST_PATTERN)
     task_type_id: str | None = Field(default=None, pattern=TASK_TYPE_ID_PATTERN)
     parameters: dict[str, Any] | None = None
+    template_id: str = ""
+    prepared_ref: str = ""
+    overrides: Mapping[str, Any] = Field(default_factory=dict)
     run_id: UUID | None = None
     created_at: AwareDatetime
     updated_at: AwareDatetime
+
+    @field_validator("template_id", "prepared_ref")
+    @classmethod
+    def _template_text_is_not_blank(cls, value: str) -> str:
+        if value and not value.strip():
+            raise ValueError("intake template identifiers must not be blank when given")
+        return value
+
+    @field_validator("overrides")
+    @classmethod
+    def _overrides_are_json_scalars(cls, value: Mapping[str, Any]) -> Mapping[str, Any]:
+        for name, item in value.items():
+            if not isinstance(name, str) or not name.strip():
+                raise ValueError("intake override names must be non-empty strings")
+            if item is not None and not isinstance(item, (str, int, float, bool)):
+                raise ValueError(f"intake override {name!r} must hold a JSON scalar")
+        return value
 
     @model_validator(mode="after")
     def _intake_is_consistent(self) -> TaskIntake:
@@ -144,6 +194,12 @@ class TaskIntake(TaskSpaceModel):
                 )
         elif bound and self.status is not TaskIntakeStatus.ABANDONED:
             raise ValueError("only a ready or opened task intake carries task parameters")
+        if self.overrides:
+            if self.parameters is None:
+                raise ValueError("variable overrides require validated task parameters")
+            missing = [name for name in self.overrides if name not in self.parameters]
+            if missing:
+                raise ValueError(f"variable overrides are absent from the parameters: {missing}")
         if self.status is TaskIntakeStatus.OPENED:
             if self.run_id is None:
                 raise ValueError("an opened task intake must carry its run_id")
@@ -227,11 +283,13 @@ class TaskIntake(TaskSpaceModel):
         task_type = version.definition.find_task_type(candidate.task_type_id)
         if task_type is None:
             raise TaskTypeNotDeclared(self.agent_id, version.version, candidate.task_type_id)
+        overrides = task_type.declared_overrides(candidate.overrides)
+        merged = {**dict(candidate.parameters), **overrides}
         parameters = TaskPayloadSchema(
             task_type.parameter_schema,
             closed_object=True,
             where="task parameter_schema",
-        ).validate(dict(candidate.parameters), where="task parameters")
+        ).validate(merged, where="task parameters")
         instant = self._instant(at, "task intake submit at")
         return self._evolve(
             candidate=candidate,
@@ -240,6 +298,9 @@ class TaskIntake(TaskSpaceModel):
             content_hash=version.content_hash,
             task_type_id=task_type.task_type_id,
             parameters=parameters,
+            template_id=candidate.template_id,
+            prepared_ref=candidate.prepared_ref,
+            overrides=overrides,
             updated_at=instant,
         )
 
@@ -255,9 +316,13 @@ class TaskIntake(TaskSpaceModel):
             run.space_version != self.space_version
             or run.content_hash != self.content_hash
             or run.task_type_id != self.task_type_id
+            or run.template_id != self.template_id
+            or run.prepared_ref != self.prepared_ref
             or run.parameters != self.parameters
         ):
-            raise ValidationError("task run is not bound to the intake's version and parameters")
+            raise ValidationError(
+                "task run is not bound to the intake's version, template and parameters"
+            )
         instant = self._instant(at, "task intake attach at")
         return self._evolve(
             status=TaskIntakeStatus.OPENED,

@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+from collections.abc import Mapping
 from datetime import datetime, timezone
 from enum import Enum
 from typing import Any
@@ -159,6 +160,12 @@ class TaskTypeSpec(TaskSpaceModel):
     ``additionalProperties: false``), so a model cannot add fields that the
     task type never declared. A step referencing a tool requires that tool to
     be listed in ``allowed_tools``.
+
+    A reusable task template declares which parameter properties a caller may
+    override: ``variable_slots`` names them and every name must exist in
+    ``parameter_schema``'s properties. ``catalog_version`` identifies the
+    template catalog revision the task type was published from; it is opaque
+    to the framework and never a substitute for ``content_hash``.
     """
 
     task_type_id: str = Field(pattern=TASK_TYPE_ID_PATTERN)
@@ -169,6 +176,8 @@ class TaskTypeSpec(TaskSpaceModel):
     allowed_scopes: tuple[str, ...] = ()
     output_schema: dict[str, Any] = Field(default_factory=dict)
     limits: TaskLimits = Field(default_factory=TaskLimits)
+    catalog_version: str = ""
+    variable_slots: tuple[str, ...] = ()
 
     @field_validator("allowed_tools", "allowed_scopes")
     @classmethod
@@ -178,6 +187,42 @@ class TaskTypeSpec(TaskSpaceModel):
         if len(set(value)) != len(value):
             raise ValueError("allowed tool and scope names must be unique")
         return value
+
+    @field_validator("catalog_version")
+    @classmethod
+    def _catalog_version_is_not_blank(cls, value: str) -> str:
+        if value and not value.strip():
+            raise ValueError("catalog_version must not be blank when given")
+        return value
+
+    @field_validator("variable_slots")
+    @classmethod
+    def _variable_slots_are_distinct(cls, value: tuple[str, ...]) -> tuple[str, ...]:
+        if any(not isinstance(item, str) or not item.strip() for item in value):
+            raise ValueError("task variable slot names must be non-empty strings")
+        if len(set(value)) != len(value):
+            raise ValueError("task variable slot names must be unique")
+        return value
+
+    def declared_overrides(self, overrides: Mapping[str, Any]) -> dict[str, Any]:
+        """Limit caller overrides to the declared ``variable_slots``.
+
+        An override of a property the task type does not declare as a variable
+        slot is refused: a template may vary only the parts it published as
+        variable, never the rest of its closed parameter schema.
+        """
+        declared = set(self.variable_slots)
+        unknown = sorted(name for name in overrides if name not in declared)
+        if unknown:
+            raise ValidationError(
+                "task override names an undeclared variable slot",
+                details={
+                    "task_type_id": self.task_type_id,
+                    "undeclared_slots": unknown,
+                    "variable_slots": list(self.variable_slots),
+                },
+            )
+        return {name: overrides[name] for name in overrides}
 
     @model_validator(mode="after")
     def _schema_and_tools_are_consistent(self) -> TaskTypeSpec:
@@ -189,6 +234,13 @@ class TaskTypeSpec(TaskSpaceModel):
             )
         except ValidationError as exc:
             raise ValueError(str(exc)) from exc
+        properties = self.parameter_schema.get("properties")
+        declared = set(properties) if isinstance(properties, Mapping) else set()
+        undeclared = sorted(name for name in self.variable_slots if name not in declared)
+        if undeclared:
+            raise ValueError(
+                f"task variable slots are not parameter schema properties: {undeclared}"
+            )
         output = self.output_schema
         if output:
             if output.get("type") != "object":
