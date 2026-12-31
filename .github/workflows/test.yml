@@ -114,11 +114,17 @@ jobs:
 
       - name: Run the console suite
         run: |
-          # ``-x -v`` stops at the first failure and names the test: the first
-          # CI run of this suite hung without saying which test was responsible.
-          python -m pytest apps/console/tests -x -v -p no:warnings \
-            --timeout=45 --timeout-method=thread \
-            --cov=rhosocial.agentplane_console --cov-branch --cov-report=xml:coverage-console.xml
+          # One file at a time, each with its own deadline: the whole-suite run
+          # outlived the job without saying which file it was in, and a per-file
+          # cap turns that into a named failure.
+          for file in apps/console/tests/test_*.py; do
+            echo "::group::$file"
+            timeout 300 python -m pytest "$file" -x -q -p no:warnings \
+              --timeout=45 --timeout-method=thread \
+              --cov=rhosocial.agentplane_console --cov-branch --cov-append \
+              --cov-report=xml:coverage-console.xml
+            echo "::endgroup::"
+          done
 
       - name: Upload coverage to Codecov
         uses: codecov/codecov-action@v5
