@@ -266,7 +266,11 @@ class ConsoleCommand:
 
         async with ConsoleDatabase(settings).opened() as database:
             async with database.borrow_backend() as backend:
-                provisioner = SchemaProvisioner(backend, schema_name=settings.db_schema or None)
+                provisioner = SchemaProvisioner(
+                    backend,
+                    schema_name=settings.db_schema or None,
+                    vendor=settings.db_vendor,
+                )
                 created = await provisioner.provision()
                 table = provisioner.table_name
         state = "created" if created else "present"

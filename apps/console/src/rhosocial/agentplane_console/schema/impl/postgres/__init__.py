@@ -1,4 +1,4 @@
-# apps/console/src/rhosocial/agentplane_console/schema/impl/postgres.py
+# apps/console/src/rhosocial/agentplane_console/schema/impl/postgres/__init__.py
 
 """The console's ``system_settings`` table, spelled for PostgreSQL.
 

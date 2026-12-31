@@ -9,8 +9,9 @@ one module per backend:
 
 - :mod:`rhosocial.agentplane_console.schema.impl.postgres` -- the deployment.
 
-The console targets PostgreSQL only. A second database is a sibling module under
-``schema/impl`` (``impl/<backend>.py``), never an edit of the PostgreSQL one.
+The console targets PostgreSQL only. A second database is a sibling package
+under ``schema/impl`` (``impl/<vendor>/``), matching the task-space storage and
+the activerecord backends; nothing in the PostgreSQL package is edited for it.
 
 Applying them is the backend CLI's job::
 
@@ -40,7 +41,9 @@ from typing import Any
 from rhosocial.activerecord.backend.options import ExecutionOptions
 from rhosocial.activerecord.backend.schema import StatementType
 
-__all__ = ["SchemaModules", "SchemaProvisioner"]
+from .impl import SchemaVendors
+
+__all__ = ["SchemaModules", "SchemaProvisioner", "SchemaVendors"]
 
 
 class SchemaModules:
@@ -74,13 +77,18 @@ class SchemaProvisioner:
     answer -- this table cannot be provisioned idempotently there.
     """
 
-    def __init__(self, backend: Any, *, schema_name: str | None = None) -> None:
+    def __init__(
+        self, backend: Any, *, schema_name: str | None = None, vendor: str | None = None
+    ) -> None:
         self._backend = backend
         self._schema_name = schema_name
+        self._vendor = vendor
 
     @property
     def definitions(self) -> Any:
-        """The schema module that speaks this backend's DDL."""
+        """The schema package this deployment named, or the one the dialect speaks."""
+        if self._vendor is not None:
+            return SchemaVendors.for_vendor(self._vendor)
         return SchemaModules.for_dialect(self._backend.dialect)
 
     @property

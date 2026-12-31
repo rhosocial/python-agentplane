@@ -71,6 +71,7 @@ async def backend() -> AsyncIterator[Any]:
     storage = current.backend()
     await storage.connect()
     await AsyncSystemSetting.configure(current.config(), AsyncPostgresBackend)
+    await AsyncUser.configure(current.config(), AsyncPostgresBackend)
     AsyncAuditLog.__backend__ = storage
     await create_all_async(storage)
     assert await SchemaProvisioner(storage).provision() is True
