@@ -793,6 +793,108 @@ def advertised_url(challenge: str) -> str:
     return challenge.split('resource_metadata="')[1].split('"')[0]
 
 
+# -- the refusal payload on the wire -------------------------------------
+
+
+def _refusing_application(tool: str = "refuse") -> Any:
+    """A shell-mounted tool whose only outcome is a refusal, with details."""
+    from rhosocial.agentplane import ActionSpec, AsyncMountedAction, McpBinding, StateConflict
+    from rhosocial.agentplane.action.async_ import AsyncAction
+    from rhosocial.agentplane.application.async_ import AsyncApplication
+    from rhosocial.agentplane.core.container.async_ import AsyncContainer
+    from rhosocial.agentplane.surfaces.async_ import abare_surface
+
+    class PlanHashMismatch(StateConflict):
+        code = "plan_hash_mismatch"
+
+    class _Refuse(AsyncAction):
+        async def run(self, ctx):
+            raise PlanHashMismatch(
+                "the plan changed", details={"plan_hash": "abc", "changed": ["notes.title"]}
+            )
+
+    spec = ActionSpec(
+        id="refuse",
+        action=_Refuse(),
+        track="async",
+        credential="none",
+        surfaces=frozenset({"mcp"}),
+        mcp=McpBinding(tool=tool),
+    )
+    return AsyncApplication(
+        title="refusing",
+        settings=None,
+        container=AsyncContainer(),
+        actions=(AsyncMountedAction(spec=spec, surface="mcp"),),
+        surfaces={"mcp": abare_surface("mcp")},
+    )
+
+
+async def test_a_refusal_is_an_iserror_result_carrying_structured_content(
+    fake_jwks: FakeJwks, clock: Any, signing_key: SigningKey
+) -> None:
+    """The whole point of the shape: a client decodes it, it is not prose."""
+    config, verifier, server = make_parts(fake_jwks, clock)
+    config.register("refuse", "notes:read")
+    _refusing_application().mount_mcp(server)
+    app = make_app(config, verifier, server)
+    token = signing_key.sign(scope="notes:read")
+    request = modern_call("refuse")
+
+    async with LifespanManager(app), client_for(app, token) as client:
+        response = await client.post("/mcp", json=request["body"], headers=request["headers"])
+
+    assert response.status_code == 200, response.text
+    result = sse_json(response.text)["result"]
+    # Still an `isError` result, not a protocol-level exception.
+    assert result["isError"] is True
+    assert result["structuredContent"] == {
+        "code": "plan_hash_mismatch",
+        "family": "conflict",
+        "message": "the plan changed",
+        "details": {"plan_hash": "abc", "changed": ["notes.title"]},
+    }
+    assert result["content"] == [{"type": "text", "text": "plan_hash_mismatch: the plan changed"}]
+
+
+async def test_an_unknown_tool_refusal_names_its_family(
+    fake_jwks: FakeJwks, clock: Any, signing_key: SigningKey
+) -> None:
+    """The middleware owns this refusal, so it carries the same three fields."""
+    config, verifier, server = make_parts(fake_jwks, clock)
+    app = make_app(config, verifier, server)
+    token = signing_key.sign(scope="notes:read")
+    request = modern_call("drop_everything")
+
+    async with LifespanManager(app), client_for(app, token) as client:
+        response = await client.post("/mcp", json=request["body"], headers=request["headers"])
+
+    assert response.status_code == 403
+    body = response.json()
+    assert body["error"] == "insufficient_scope"
+    assert body["code"] == "unknown_tool"
+    assert body["family"] == "not_found"
+    assert body["details"] == {"tool": "drop_everything"}
+
+
+async def test_a_scope_refusal_names_the_scope_it_wanted(
+    fake_jwks: FakeJwks, clock: Any, signing_key: SigningKey
+) -> None:
+    config, verifier, server = make_parts(fake_jwks, clock)
+    app = make_app(config, verifier, server)
+    token = signing_key.sign(scope="notes:read")
+    request = modern_call("add_note", {"title": "nope"})
+
+    async with LifespanManager(app), client_for(app, token) as client:
+        response = await client.post("/mcp", json=request["body"], headers=request["headers"])
+
+    assert response.status_code == 403
+    body = response.json()
+    assert body["code"] == "forbidden"
+    assert body["family"] == "unauthorized"
+    assert body["details"] == {"required_scope": "notes:write"}
+
+
 async def test_a_token_for_another_resource_is_refused(default_app, signing_key) -> None:
     """``aud`` is what separates two services."""
     token = signing_key.sign(scope="notes:read", audience="https://finance.example.com/mcp")

@@ -12,10 +12,14 @@ from dataclasses import dataclass
 from typing import Any, TextIO
 
 from ...actions import ActionSpec, CliBinding
-from ...errors import AgentplaneError
+from ...errors import AgentplaneError, ErrorFamily
 from ...inputs import schema_type
 from ...views import render_view
 
+#: The numbers this shell has already published, keyed by exact error code.
+#: New application codes do not belong here: they are placed by family below,
+#: which is what keeps a code the framework never heard of from exiting 1 next
+#: to a real crash.
 EXIT_CODES: dict[str, int] = {
     "ok": 0,
     "internal_error": 1,
@@ -29,9 +33,38 @@ EXIT_CODES: dict[str, int] = {
     "service_unavailable": 7,
 }
 
+#: One number per refusal family — the table an application reads to write
+#: ``sys.exit`` handling in its own scripts, and the fallback for every code not
+#: listed above.
+#:
+#: ``1`` is reserved for ``internal``: a script that treats 1 as "something
+#: broke" must never receive it for a refusal the caller can act on.
+#: ``validation`` shares ``2`` with ``argparse``'s own usage errors, so "the
+#: command line was wrong" stays one number whichever half of the parse
+#: rejected it.
+FAMILY_EXITS: dict[ErrorFamily, int] = {
+    ErrorFamily.INTERNAL: 1,
+    ErrorFamily.VALIDATION: 2,
+    ErrorFamily.UNAUTHENTICATED: 3,
+    ErrorFamily.UNAUTHORIZED: 3,
+    ErrorFamily.NOT_FOUND: 4,
+    ErrorFamily.CONFLICT: 5,
+    ErrorFamily.UNAVAILABLE: 7,
+}
+
 
 def exit_code(exc: AgentplaneError) -> int:
-    return EXIT_CODES.get(exc.code, 1)
+    """The exit code for *exc*: its own published number, else its family's.
+
+    An exact-code override wins where one exists, so no deployed script sees a
+    number move. Everywhere else the family decides, which is the whole point:
+    an app-defined ``plan_hash_mismatch`` exits as the conflict (or validation,
+    or precondition) it is, rather than as the crash a bare ``1`` means.
+    """
+    published = EXIT_CODES.get(exc.code)
+    if published is not None:
+        return published
+    return FAMILY_EXITS[exc.family]
 
 
 def build_parser(
@@ -152,10 +185,17 @@ def emit_human(stream: TextIO, payload: Any) -> None:
 
 
 def emit_error(stream: TextIO, exc: AgentplaneError, *, as_json: bool) -> None:
+    """Report one refusal, in the shape every other surface reports it.
+
+    ``--json`` carries the same object MCP puts in ``structuredContent``: code,
+    family, message, details. The family is the one the exit code was derived
+    from, so a script can branch on either without decoding the other.
+    """
+    refusal = exc.refusal()
     if as_json:
         print(
-            json.dumps({"error": exc.as_dict()}, indent=2, ensure_ascii=False),
+            json.dumps({"error": refusal.to_dict()}, indent=2, ensure_ascii=False),
             file=stream or sys.stderr,
         )
     else:
-        print(f"{exc.code}: {exc}", file=stream or sys.stderr)
+        print(refusal.sentence(), file=stream or sys.stderr)

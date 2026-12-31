@@ -13,10 +13,12 @@ from __future__ import annotations
 import uuid
 from typing import Any
 
+import pydantic
 from mcp.server.auth.middleware.auth_context import get_access_token
 from mcp.server.mcpserver import MCPServer
-from mcp.server.mcpserver.exceptions import ToolError
+from mcp.server.mcpserver.exceptions import ToolError, UnexpectedToolError
 from mcp.server.mcpserver.tools.base import Tool
+from mcp.server.mcpserver.tools.tool_manager import ToolManager
 from mcp.server.mcpserver.utilities.func_metadata import ArgModelBase, FuncMetadata
 from mcp.shared.exceptions import MCPError, NoBackChannelError
 from mcp_types import CONNECTION_CLOSED, ToolAnnotations
@@ -29,12 +31,15 @@ from ...errors import (
     AgentplaneError,
     ElicitationInvalidResponse,
     ElicitationUnavailable,
+    ErrorFamily,
+    Refusal,
     ValidationError,
 )
 from ...inputs import parse_input, schema_type
 from ...security.base import Principal
 from ...security.delegated.base import ELICITATION_ACTIONS
 from ...views import render_view
+from .refusals import McpRefusal
 
 _TOOL_NAME = "agentplane"
 
@@ -162,6 +167,18 @@ def mount(application: AsyncApplication, server: MCPServer) -> None:
     if not hasattr(server, "_tool_manager"):
         raise TypeError("MCP shell requires an mcp.server.mcpserver.MCPServer")
 
+    manager = server._tool_manager
+    if not isinstance(manager, _RefusingToolManager):
+        # The SDK answers two refusals itself, its dispatcher turns both into
+        # text-only results, and neither is reachable from a tool body. Substituting
+        # the manager (rather than wrapping the server) keeps the SDK's own API
+        # intact: `MCPServer.call_tool` delegates to it, so a programmatic caller
+        # reads the same payload a client does.
+        server._tool_manager = _RefusingToolManager(
+            tools=manager.list_tools(),
+            warn_on_duplicate_tools=server.settings.warn_on_duplicate_tools,
+        )
+
     seen_tools: set[str] = set()
     seen_resources: set[str] = set()
     for mounted in application.actions:
@@ -200,7 +217,6 @@ def _register_resource(
     real implementation accepts ``**kwargs``.
     """
 
-    from mcp.server.mcpserver.exceptions import ResourceError
     from mcp.shared.uri_template import UriTemplate
 
     binding = spec.mcp_resource
@@ -223,7 +239,7 @@ def _register_resource(
         try:
             return await application.dispatch(spec.id, ctx)
         except AgentplaneError as exc:
-            raise ResourceError(f"{exc.code}: {exc}") from exc
+            raise McpRefusal.resource_error(exc, binding.uri) from exc
 
     # The SDK introspects the handler (and pydantic validates it), so the
     # parameters must be real: a ``__signature__`` override is not enough.
@@ -360,7 +376,10 @@ def _tool_fn(application: AsyncApplication, spec: ActionSpec, mcp: McpBinding) -
         try:
             input_value = parse_input(spec.input, kwargs) if spec.input is not None else kwargs
         except AgentplaneError as exc:
-            raise ToolError(f"{exc.code}: {exc}") from exc
+            # Returned, not raised: a `ToolError` reaches the client as a text
+            # block and nothing else, so the code, family and declared details
+            # of the refusal would be lost on the way out.
+            return McpRefusal.tool_result(exc)
 
         ctx = ActionContext(input=input_value, credential=credential, identity=identity)
         ctx.transport["name"] = "mcp"
@@ -371,11 +390,62 @@ def _tool_fn(application: AsyncApplication, spec: ActionSpec, mcp: McpBinding) -
         try:
             result = await application.dispatch(spec.id, ctx)
         except AgentplaneError as exc:
-            raise ToolError(f"{exc.code}: {exc}") from exc
+            return McpRefusal.tool_result(exc)
         return _payload(result)
 
     tool_fn.__name__ = _TOOL_NAME
     return tool_fn
+
+
+class _RefusingToolManager(ToolManager):
+    """The SDK's own refusals, answered in this framework's shape.
+
+    Two refusals never reach a tool body: a name the server never registered
+    (raised before the tool is looked up) and arguments that do not match the
+    published ``inputSchema`` (raised by the argument model before the function
+    runs). The SDK's dispatcher catches both as ``ToolError`` and returns a
+    text-only ``isError`` result — the one shape a client cannot decode — while
+    every refusal the shell raises now carries code, family and details. Answering
+    them here keeps the discipline unbroken on the paths the shell does not own.
+
+    A crash stays a crash: ``UnexpectedToolError`` is re-raised so the SDK logs
+    the traceback and withholds the text, exactly as before.
+    """
+
+    async def call_tool(
+        self,
+        name: str,
+        arguments: dict[str, Any],
+        context: Any,
+        convert_result: bool = False,
+    ) -> Any:
+        try:
+            return await super().call_tool(name, arguments, context, convert_result=convert_result)
+        except UnexpectedToolError:
+            raise
+        except ToolError as exc:
+            return self._refusal(name, exc)
+
+    def _refusal(self, name: str, exc: ToolError) -> Any:
+        """Classify the SDK's failure into a refusal this framework can emit."""
+        cause = exc.__cause__
+        if isinstance(cause, pydantic.ValidationError):
+            return McpRefusal.invalid_arguments(name, self._rejected_fields(cause))
+        if str(exc).startswith("Unknown tool"):
+            return McpRefusal.unknown_tool(name)
+        return McpRefusal.from_refusal(
+            Refusal.of_text(
+                "internal_error",
+                ErrorFamily.INTERNAL,
+                str(exc),
+                details={"tool": name},
+            )
+        )
+
+    @staticmethod
+    def _rejected_fields(exc: pydantic.ValidationError) -> list[str]:
+        """Field paths of a rejected argument set; the values are the caller's data."""
+        return sorted({".".join(str(part) for part in row["loc"]) for row in exc.errors()})
 
 
 def _principal_from_token(token: Any) -> Principal | None:

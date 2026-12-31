@@ -36,6 +36,7 @@ import logging
 from collections.abc import Awaitable, Callable, Mapping
 from typing import Any
 
+from ...errors import ErrorFamily, Refusal
 from ...security.config import HEALTH_PATH, MCP_PATH, PRM_PATH, ServiceConfig
 from ...security.credentials import CredentialSource
 from ...security.identity import (
@@ -269,7 +270,16 @@ class ScopeEnforcement:
             # disagree is not a request to serve.  Answered as 403 rather than
             # deferred, because deferring would let the SDK dispatch a tool with
             # no declared scope at all.
-            await self._send_scope_error(send, f"a scope for unknown tool {tool!r}")
+            await self._send_refusal(
+                send,
+                Refusal.of_text(
+                    "unknown_tool",
+                    ErrorFamily.NOT_FOUND,
+                    f"unknown tool {tool}",
+                    details={"tool": tool},
+                ),
+                challenge=f"a scope for unknown tool {tool!r}",
+            )
             return
 
         if not self._config.policy.requires_scope(tool):
@@ -328,14 +338,40 @@ class ScopeEnforcement:
             log.debug("client disconnected while discarding an oversized body: %s", exc)
 
     async def _send_scope_error(self, send: Send, required: str) -> None:
+        """403 for a token that resolves but lacks the tool's scope.
+
+        Two vocabularies in one body, deliberately: ``error`` /
+        ``error_description`` are the OAuth-shaped fields a client already
+        branches on, and ``code`` / ``family`` / ``details`` are the same refusal
+        fields an ``isError`` tool result carries. A client that only reads the
+        OAuth half loses nothing it had before.
+        """
+        await self._send_refusal(
+            send,
+            Refusal.of_text(
+                "forbidden",
+                ErrorFamily.UNAUTHORIZED,
+                f"Required scope: {required}",
+                details={"required_scope": required},
+            ),
+            challenge=required,
+        )
+
+    async def _send_refusal(self, send: Send, refusal: Refusal, *, challenge: str) -> None:
+        """Emit one 403: the challenge that starts discovery, plus the refusal."""
         await _send_json(
             send,
             403,
             {
                 "error": "insufficient_scope",
-                "error_description": f"Required scope: {required}",
+                "error_description": refusal.message,
+                "code": refusal.code,
+                "family": refusal.family.value,
+                "details": dict(refusal.details),
             },
-            extra_headers=[(b"www-authenticate", scope_challenge(self._config, required).encode())],
+            extra_headers=[
+                (b"www-authenticate", scope_challenge(self._config, challenge).encode())
+            ],
         )
 
 

@@ -94,6 +94,29 @@ handed out exactly once. The only navigation the page performs is the step-up
 URL the server asks for with `redirect`; `ReauthenticationRequired` remains a
 303 for the HTML path and a 403 + `redirect` for the JSON path.
 
+### Refusals are one object on every surface
+
+A refusal is not prose with an error code glued to the front. `code`, `family`,
+`message` and `details` are one value object (`Refusal`), and each shell spells
+it its own way: REST in the HTTP status, MCP in an `isError` result whose
+`structuredContent` is that object (a resource read carries it in the protocol
+error's `data` instead), a CLI in both its exit code and its `--json` error
+object. The **family** — `validation`, `unauthenticated`, `unauthorized`,
+`not_found`, `conflict`, `unavailable`, `internal` — is read from the error
+class, never from the code string, so an application's own code (`plan_hash_mismatch`
+on `StateConflict`) exits as the conflict it is instead of as a crash, and REST
+and the CLI cannot disagree about what kind of failure it was. Only `internal`
+exits `1`.
+
+`details` are declared and bounded: keys the error instance was given (or only
+those in a class's `declared_details` allow-list), strings cut at 256 characters,
+16 keys, 16 items per sequence, two levels deep — and anything that is not a
+JSON primitive is **dropped rather than stringified**, because a driver's
+exception text is exactly what must stay in the log. The SDK's own two refusals
+(an unknown tool name, arguments that miss the input schema) are answered in the
+same shape rather than as its text-only result. A 401 stays what it is: the
+`WWW-Authenticate` challenge that starts discovery, with no body of its own.
+
 ### Applications in this repository
 
 The framework is what is published; the applications that use it ship beside

@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import pytest
 from mcp.server.mcpserver import MCPServer
-from mcp.server.mcpserver.exceptions import ResourceError
+from mcp.shared.exceptions import MCPError
 
 from rhosocial.agentplane import (
     ActionSpec,
@@ -102,10 +102,17 @@ async def test_a_refused_action_becomes_a_resource_error() -> None:
     access = AccessToken(token="t", client_id="c", scopes=[], subject="eve")
     marker = auth_context_var.set(AuthenticatedUser(access))
     try:
-        with pytest.raises(ResourceError):
+        with pytest.raises(MCPError) as caught:
             await template.fn(run_id="1")
     finally:
         auth_context_var.reset(marker)
+
+    # A resource read has no `isError` channel, so its refusal travels in the
+    # protocol error's data — the same object a tool puts in structuredContent.
+    payload = caught.value.data
+    assert payload["code"] == "forbidden"
+    assert payload["family"] == "unauthorized"
+    assert payload["uri"] == "tracker://runs/{run_id}/status"
 
 
 def test_duplicate_resource_uris_are_refused() -> None:

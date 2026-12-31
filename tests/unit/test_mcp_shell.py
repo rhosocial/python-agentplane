@@ -3,7 +3,6 @@ from __future__ import annotations
 
 import pytest
 from mcp.server.mcpserver import MCPServer
-from mcp.server.mcpserver.exceptions import ToolError
 
 from rhosocial.agentplane import (
     ActionSpec,
@@ -152,14 +151,22 @@ async def test_additional_properties_reach_the_action() -> None:
     assert arguments == {"purpose": "x", "card": "4111"}
 
 
-async def test_missing_input_maps_to_tool_error() -> None:
+async def test_missing_input_becomes_a_structured_refusal() -> None:
+    """A refusal is returned, not raised: the client keeps code, family, details."""
     server = MCPServer("test")
     _app(_spec()).mount_mcp(server)
     tool = server._tool_manager.get_tool("echo")
     assert tool is not None
-    with pytest.raises(ToolError) as caught:
-        await tool.fn()
-    assert "validation_error" in str(caught.value)
+
+    result = await tool.fn()
+
+    assert result.is_error is True
+    payload = result.structured_content
+    assert payload["code"] == "validation_error"
+    assert payload["family"] == "validation"
+    assert payload["message"] == "v is required"
+    assert payload["details"] == {}
+    assert result.content[0].text == "validation_error: v is required"
 
 
 def test_sensitive_required_field_is_refused() -> None:

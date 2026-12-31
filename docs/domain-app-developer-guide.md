@@ -192,7 +192,75 @@ UI 只显示“等待你的回答”），服务端会一直等；部署应保�
 
 ---
 
-## 4. 组合建议
+## 4. 拒绝（refusal）：同一份对象，三种投影
+
+应用只需要声明"这是什么错"，各端把它翻译成自己协议的形状。同一个对象
+（`rhosocial.agentplane.Refusal`）出现在 REST 状态码、MCP 结果与 CLI 退出码里：
+
+```json
+{
+  "code": "plan_hash_mismatch",
+  "family": "conflict",
+  "message": "the plan changed",
+  "details": {"plan_hash": "abc", "changed": ["notes.title"]}
+}
+```
+
+### 4.1 family 由错误类决定，不由 code 字符串决定
+
+| family | 含义 | REST | MCP | CLI 退出码 |
+|---|---|---|---|---|
+| `validation` | 调用方给的输入/声明不成立 | 422（`payload_too_large` 413） | `isError` + 载荷 | 2 |
+| `unauthenticated` | 没带可用的身份 | 401 + 挑战 | 401 + 挑战（无 body） | 3 |
+| `unauthorized` | 身份已知但没这个权限/scope | 403 | 403 + 载荷 | 3 |
+| `not_found` | 对象或工具不存在 | 404 | `unknown_tool` / -32602 | 4 |
+| `conflict` | 与当前状态冲突（含已存在） | 409 | `isError` + 载荷 | 5 |
+| `unavailable` | 现在答不了，重试可能有用 | 429 / 408 / 503 | `isError` + 载荷 | 6（`rate_limited`）／7 |
+| `internal` | 框架或应用自身出错 | 500 | 崩溃文本（不暴露细节） | 1 |
+
+**应用自定义 code 不需要登记**：`plan_hash_mismatch` 只要继承 `StateConflict`，就自动
+落在 `conflict`，CLI 退出 5、REST 409、MCP 报同族。反过来，继承 `AgentplaneError`
+直接、没落在任何具体族的 code 属于 `internal`（退出 1）——这正是"确实是崩溃"的意思，
+不要用它来表达可处理的拒绝。
+
+### 4.2 MCP
+
+- **工具拒绝**：`isError: true` 的结果，`structuredContent` 是上面那个对象，`content`
+  是一行人类可读文本（`code: message`）。不是 JSON-RPC 异常：客户端库会把它当成
+  "工具坏了"，而 `isError` 是"这次调用被拒绝，可以读原因并改正"。**拒绝不改变协议层。**
+- **SDK 自己给出的两条拒绝也已经结构化**：未知工具名得到 `unknown_tool` / `not_found`；
+  参数与 `inputSchema` 不符得到 `validation_error` / `validation`，`details.fields` 只列
+  字段名，不带被拒绝的值。
+- **资源读取**只有 JSON-RPC 错误通道，拒绝放在 `error.data`（`not_found` → -32602，
+  其余 → -32603），内容与工具载荷同一份。
+- **HTTP 403**（缺 scope / 未知工具）的 body 同时有两套字段：OAuth 的
+  `error` / `error_description`，以及 `code` / `family` / `details`。
+- **HTTP 401** 只有 `WWW-Authenticate` 挑战、没有 body：客户端要靠它发现发行者，
+  这条不能承载载荷；它的语义是 `unauthenticated`。
+
+### 4.3 details 的纪律（框架强制）
+
+`details` 是**声明**出来的，不是抓来的：
+
+1. 只携带错误实例构造时给出的键；可用 `declared_details = frozenset({...})` 在错误类上
+   声明白名单，超出的键不会离开进程。
+2. 一律做有界化：字符串 256 字符、最多 16 个键、序列最多 16 项、嵌套 2 层。
+3. 非 JSON 基本值（驱动对象、异常、连接）**直接丢弃，不做 `str()`**——驱动的报错原文
+   属于日志，不属于调用方。
+4. 因此：**不要把 URL 写进句子里**。需要给模型/脚本的东西（任务页地址、配置页地址、
+   plan 哈希、变更的语义名）放进 `details`，由各端结构化输出；句子只留一句人话。
+
+### 4.4 CLI
+
+- 退出码规则：已发布的确切 code 优先（`rate_limited` 仍是 6、`service_unavailable` 仍是 7），
+  其余按 family 上表。**未知 code 不会因为框架不认识就落回 1**——只有 `internal` 才是 1。
+- `--json` 输出 `{"error": {"code": .., "family": .., "message": .., "details": {..}}}`，
+  与 MCP 的 `structuredContent` 同构；退出码与 JSON 里的 family 出自同一次判定。
+- 不带 `--json` 时输出一行 `code: message`（`argparse` 的用法错误仍是 2，与 `validation` 同族）。
+
+---
+
+## 5. 组合建议
 
 - **单用户/单机**：standalone + `python-user` 的 `LocalLoginSurface`，REST/MCP 用本地
   不透明令牌；PRM 404；不接 Keycloak。
@@ -201,7 +269,7 @@ UI 只显示“等待你的回答”），服务端会一直等；部署应保�
 - **同一代码库**：两种模式都实现；模式只在装配层选择，业务核心只认 `Principal`。
 - **敏感动作**（换 PAT、改关键配置）：一律走委托链接 + step-up，不走 MCP 参数。
 
-## 5. 参考
+## 6. 参考
 
 - `python-agentplane/docs/domain-app-spec.md` — 应用规范、manifest、权限词表。
 - `python-agentplane/docs/domain-app-user-system-spec.md` — 身份体系契约、`Principal`、
@@ -212,5 +280,10 @@ UI 只显示“等待你的回答”），服务端会一直等；部署应保�
   CSRF、step-up、JSON 契约。
 - `python-agentplane/src/rhosocial/agentplane/shell/mcp/async_.py` — URL elicitation
   能力判定（`supports_url` 需要回程通道）。
+- `python-agentplane/src/rhosocial/agentplane/shell/mcp/refusals.py` — 拒绝的 MCP 投影
+  （`isError` + `structuredContent`、资源读取的 `error.data`）。
+- `python-agentplane/src/rhosocial/agentplane/shell/cli/common.py` — family → 退出码表
+  与 `--json` 错误对象。
+- `python-agentplane/src/rhosocial/agentplane/errors.py` — `ErrorFamily` / `Refusal`。
 - `python-github-actions-tracker/src/rhosocial/github_actions_tracker/agentplane_app.py` —
   真实的 `add_pat` / `update_pat` / `manage_repos` 落地。
