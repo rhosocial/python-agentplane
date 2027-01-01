@@ -14,11 +14,22 @@ therefore renders to SQLite, PostgreSQL, MySQL and every other backend the
 family supports, each dialect contributing its own spelling of a generated key,
 a timestamp and a ``VARCHAR``.
 
+**Schema placement.** Every named query accepts ``schema=`` (also a CLI
+``--param schema=<name>``). The schema is carried by the typed ``schema_name=``
+slot of :class:`Table` / :class:`Index` through
+:class:`~..placement.TaskQueueSchemaPlacement` -- the same single-source rule
+the record twins use -- never by concatenating text onto a name. On a dialect
+with no schema namespace (SQLite) the placement answers ``None`` and SQL names
+stay unqualified. An application whose tables live in its own schema (for
+example ``nlq``) provisions the queue there by passing ``schema="nlq"`` to
+:class:`TaskQueueDeployment` and the statement accessors.
+
 Nothing here executes anything. Schema creation is a deployment step, and the
 family's rule is that it runs through the backend's own CLI::
 
     python -m rhosocial.activerecord.backend.impl.<backend> named-expression \
-        rhosocial.agentplane.task_space_storage.schema.task_run_queue <connection>
+        rhosocial.agentplane.models.task_space.impl.postgres.schema.task_run_queue \
+        --param schema=nlq <connection>
 
 :class:`TaskQueueStatements` exists so a deployment (and a test) can ask for the
 whole ordered set without repeating that knowledge, and
@@ -34,8 +45,6 @@ from collections.abc import Callable, Mapping
 from types import MappingProxyType
 from typing import Any, ClassVar
 
-from rhosocial.activerecord.backend.expression.objects import Index as IndexObject
-from rhosocial.activerecord.backend.expression.objects import Table
 from rhosocial.activerecord.backend.expression.statements import (
     AddColumnAction,
     AlterTableStatement,
@@ -58,6 +67,7 @@ from rhosocial.activerecord.backend.expression.types import (
 )
 from rhosocial.activerecord.backend.suggestion import column_parts
 
+from ...placement import TaskQueueSchemaPlacement
 from ...records import (
     ASYNC_QUEUE_MODELS,
     ERROR_LENGTH,
@@ -214,11 +224,13 @@ class TaskQueueColumns:
 # ---- named queries -----------------------------------------------------------
 
 
-def task_run_queue(dialect: Any, *, if_not_exists: bool = True) -> CreateTableStatement:
-    """The ``CREATE TABLE`` for ``task_run_queue``."""
+def task_run_queue(
+    dialect: Any, *, if_not_exists: bool = True, schema: str | None = None
+) -> CreateTableStatement:
+    """The ``CREATE TABLE`` for ``task_run_queue`` in *schema* when given."""
     return CreateTableStatement(
         dialect,
-        Table(dialect, QUEUE_TABLE),
+        TaskQueueSchemaPlacement.table(dialect, QUEUE_TABLE, schema=schema),
         [
             TaskQueueColumns.stamp(dialect, "created_at"),
             TaskQueueColumns.stamp(dialect, "updated_at"),
@@ -242,11 +254,13 @@ def task_run_queue(dialect: Any, *, if_not_exists: bool = True) -> CreateTableSt
     )
 
 
-def task_queue_migrations(dialect: Any, *, if_not_exists: bool = True) -> CreateTableStatement:
+def task_queue_migrations(
+    dialect: Any, *, if_not_exists: bool = True, schema: str | None = None
+) -> CreateTableStatement:
     """The ``CREATE TABLE`` for the migration history ``task_queue_migrations``."""
     return CreateTableStatement(
         dialect,
-        Table(dialect, HISTORY_TABLE),
+        TaskQueueSchemaPlacement.table(dialect, HISTORY_TABLE, schema=schema),
         [
             TaskQueueColumns.key(dialect, "version"),
             TaskQueueColumns.string(dialect, "name", 200),
@@ -257,10 +271,14 @@ def task_queue_migrations(dialect: Any, *, if_not_exists: bool = True) -> Create
 
 
 def drop_task_queue_table(
-    dialect: Any, *, table: str, if_exists: bool = True
+    dialect: Any, *, table: str, if_exists: bool = True, schema: str | None = None
 ) -> DropTableStatement:
     """The ``DROP TABLE`` for one of the tables this package owns."""
-    return DropTableStatement(dialect, Table(dialect, table), if_exists=if_exists)
+    return DropTableStatement(
+        dialect,
+        TaskQueueSchemaPlacement.table(dialect, table, schema=schema),
+        if_exists=if_exists,
+    )
 
 
 def create_task_queue_index(
@@ -271,34 +289,40 @@ def create_task_queue_index(
     columns: str,
     unique: bool = False,
     if_not_exists: bool = True,
+    schema: str | None = None,
 ) -> CreateIndexStatement:
     """One ``CREATE INDEX``; ``columns`` is the comma-separated column list.
 
     Indexes stay idempotent (``IF NOT EXISTS``) because provisioning and every
-    migration step ask for them again; a repeated run adds nothing.
+    migration step ask for them again; a repeated run adds nothing. The index
+    and its table are placed together in *schema*; the dialect formatter decides
+    whether its ``CREATE INDEX`` grammar writes the index qualifier or keeps the
+    name bare beside a qualified table.
     """
     return CreateIndexStatement(
         dialect,
-        index=IndexObject(dialect, name),
-        table=Table(dialect, table),
+        index=TaskQueueSchemaPlacement.index(dialect, name, schema=schema),
+        table=TaskQueueSchemaPlacement.table(dialect, table, schema=schema),
         columns=[column.strip() for column in columns.split(",") if column.strip()],
         unique=unique,
         if_not_exists=if_not_exists,
     )
 
 
-def add_task_queue_column(dialect: Any, *, table: str, column: str) -> AlterTableStatement:
+def add_task_queue_column(
+    dialect: Any, *, table: str, column: str, schema: str | None = None
+) -> AlterTableStatement:
     """``ALTER TABLE ... ADD COLUMN`` for one column a migration step introduces.
 
     The column definition is the one the table's own ``CREATE`` declares, so a
     step that adds it and a fresh database that creates it cannot disagree.
     """
-    statement = TaskQueueDDL.create_statement(dialect, table, if_not_exists=False)
+    statement = TaskQueueDDL.create_statement(dialect, table, if_not_exists=False, schema=schema)
     for definition in statement.columns:
         if definition.name == column:
             return AlterTableStatement(
                 dialect,
-                Table(dialect, table),
+                TaskQueueSchemaPlacement.table(dialect, table, schema=schema),
                 AddColumnAction(dialect, column=definition),
             )
     raise KeyError(f"no column {column!r} in the named CREATE query for {table!r}")
@@ -321,26 +345,37 @@ class TaskQueueDDL:
 
     @classmethod
     def create_statement(
-        cls, dialect: Any, table: str, *, if_not_exists: bool = True
+        cls, dialect: Any, table: str, *, if_not_exists: bool = True, schema: str | None = None
     ) -> CreateTableStatement:
-        """The ``CREATE TABLE`` a table's named query spells."""
+        """The ``CREATE TABLE`` a table's named query spells, placed in *schema*."""
         query = cls.CREATE.get(table)
         if query is None:
             raise KeyError(f"no named CREATE query for table {table!r}")
-        return query(dialect, if_not_exists=if_not_exists)
+        return query(dialect, if_not_exists=if_not_exists, schema=schema)
 
     @classmethod
     def drop_statement(
-        cls, dialect: Any, table: str, *, if_exists: bool = True
+        cls, dialect: Any, table: str, *, if_exists: bool = True, schema: str | None = None
     ) -> DropTableStatement:
         """The ``DROP TABLE`` for one table this package owns."""
-        return drop_task_queue_table(dialect, table=table, if_exists=if_exists)
+        return drop_task_queue_table(dialect, table=table, if_exists=if_exists, schema=schema)
+
+    @classmethod
+    def add_column_statement(
+        cls, dialect: Any, table: str, column: str, *, schema: str | None = None
+    ) -> AlterTableStatement:
+        """The ``ALTER TABLE ... ADD COLUMN`` for one declared column."""
+        return add_task_queue_column(dialect, table=table, column=column, schema=schema)
 
     @classmethod
     def index_statements(
-        cls, dialect: Any, indexes: tuple[Index, ...] | None = None
+        cls,
+        dialect: Any,
+        indexes: tuple[Index, ...] | None = None,
+        *,
+        schema: str | None = None,
     ) -> tuple[CreateIndexStatement, ...]:
-        """One ``CREATE INDEX`` per declared index."""
+        """One ``CREATE INDEX`` per declared index, placed in *schema*."""
         selected = indexes if indexes is not None else TaskQueueTables.INDEXES
         unique = {(table, name) for table, name, _ in TaskQueueTables.UNIQUE_INDEXES}
         return tuple(
@@ -350,6 +385,7 @@ class TaskQueueDDL:
                 name=name,
                 columns=",".join(columns),
                 unique=(table, name) in unique,
+                schema=schema,
             )
             for table, name, columns in selected
         )
@@ -385,22 +421,29 @@ class TaskQueueStatements:
     """
 
     @classmethod
-    def tables(cls, dialect: Any, models: tuple[Any, ...] | None = None) -> tuple[Any, ...]:
-        """One ``CREATE TABLE`` per table, in declaration order."""
+    def tables(
+        cls,
+        dialect: Any,
+        models: tuple[Any, ...] | None = None,
+        *,
+        schema: str | None = None,
+    ) -> tuple[Any, ...]:
+        """One ``CREATE TABLE`` per table, in declaration order, placed in *schema*."""
         selected = models if models is not None else TaskQueueTables.MODELS
         return tuple(
-            TaskQueueDDL.create_statement(dialect, model.table_name()) for model in selected
+            TaskQueueDDL.create_statement(dialect, model.table_name(), schema=schema)
+            for model in selected
         )
 
     @classmethod
-    def indexes(cls, dialect: Any) -> tuple[Any, ...]:
-        """One ``CREATE INDEX`` per declared index."""
-        return TaskQueueDDL.index_statements(dialect)
+    def indexes(cls, dialect: Any, *, schema: str | None = None) -> tuple[Any, ...]:
+        """One ``CREATE INDEX`` per declared index, placed in *schema*."""
+        return TaskQueueDDL.index_statements(dialect, schema=schema)
 
     @classmethod
-    def all(cls, dialect: Any) -> tuple[Any, ...]:
-        """Tables then indexes: the whole provisioning set."""
-        return cls.tables(dialect) + cls.indexes(dialect)
+    def all(cls, dialect: Any, *, schema: str | None = None) -> tuple[Any, ...]:
+        """Tables then indexes: the whole provisioning set, placed in *schema*."""
+        return cls.tables(dialect, schema=schema) + cls.indexes(dialect, schema=schema)
 
 
 __all__ = [

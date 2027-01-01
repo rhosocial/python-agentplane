@@ -58,6 +58,7 @@ from .manager import (
     QueueUpdates,
 )
 from .module import AsyncTaskQueueStorageModule, TaskQueueStorageModule
+from .placement import TaskQueueSchemaPlacement, TaskQueueSchemaScope
 from .records import (
     AsyncTaskQueueMigrationRecord,
     AsyncTaskRunQueueRecord,
@@ -108,6 +109,8 @@ __all__ = [
     "TaskQueueMigrationRecord",
     "TaskQueueMigrations",
     "TaskQueueMigrator",
+    "TaskQueueSchemaPlacement",
+    "TaskQueueSchemaScope",
     "TaskQueueSchemaStep",
     "TaskQueueState",
     "TaskQueueStatements",

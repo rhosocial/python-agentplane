@@ -11,12 +11,33 @@ Two planes, deliberately kept apart:
 
 * **DDL is a deployment step.** The family's rule is that tables are created by
   the backend's own ``named-expression`` CLI from the declarations in
-  :mod:`rhosocial.agentplane.task_space_storage.schema`; this module turns those
-  declarations into the ordered :class:`TaskQueueSchemaStep` list a deployment
-  runs, and never renders or executes them itself.
+  :mod:`rhosocial.agentplane.models.task_space.impl.postgres.schema`; this
+  module turns those declarations into the ordered
+  :class:`TaskQueueSchemaStep` list a deployment runs, and never renders or
+  executes them itself.
 * **The version rows are ActiveRecord.** :class:`TaskQueueHistory` reads and
   writes ``task_queue_migrations`` through the record model: two tracks, same
   methods, no backend handle and no statement text.
+
+**Schema target.** :class:`TaskQueueDeployment`, the migrators and the history
+records accept an optional ``schema=``. When given it is carried on every step
+as the named query's ``schema`` parameter and bound to the record twins for the
+duration of the run, so DDL and version rows land in the same application
+schema. On a dialect with no schema namespace (SQLite) the declarations keep
+names unqualified; see
+:class:`~rhosocial.agentplane.models.task_space.placement.TaskQueueSchemaPlacement`.
+
+**The migration contract.** A migration's ``tables`` are created from the
+current ``CREATE`` declarations, which always carry every column the record
+models declare. ``add_columns`` exists for databases that created a table
+before that column was declared. Therefore a migration run that creates a table
+in the same pass already has those columns: the migrator skips ``add_columns``
+for any table it created during that run, and a fresh database never issues an
+``ALTER TABLE ... ADD COLUMN`` for a column its ``CREATE TABLE`` already has.
+A database that already recorded the creating migration still receives the
+``ALTER`` for every column it lacks. The migration list stays append-only; a
+fresh database and an upgrade from a pre-column database both converge on the
+same current declarations.
 
 The synchronous and asynchronous histories are twins with identical method
 names; the migration list itself is pure data shared by both. An application
@@ -32,6 +53,7 @@ from typing import Any
 
 from rhosocial.activerecord.backend.errors import QueryError
 
+from ...placement import TaskQueueSchemaScope
 from ...records import AsyncTaskQueueMigrationRecord, QueueTimes, TaskQueueMigrationRecord
 from .schema import HISTORY_TABLE, QUEUE_TABLE, TaskQueueDDL, TaskQueueTables
 
@@ -122,24 +144,36 @@ class TaskQueueSchemaStep:
 class TaskQueueDeployment:
     """The schema steps a deployment runs, in dependency order.
 
-    Tables first, then the indexes that name them. The version rows are written
-    afterwards by :class:`TaskQueueHistory`, so a repeated deployment finds the
-    tables present (the declarations carry ``IF NOT EXISTS``) and only the
-    history grows.
+    Tables first, then the indexes that name them. Every step accepts an
+    optional ``schema=``; when given it becomes the named query's ``schema``
+    parameter, so the same list provisions the queue in an application's own
+    schema (for example ``schema="nlq"``) instead of the connection default.
+    The version rows are written afterwards by :class:`TaskQueueHistory`, so a
+    repeated deployment finds the tables present (the declarations carry
+    ``IF NOT EXISTS``) and only the history grows.
     """
 
     SCHEMA_MODULE = SCHEMA_MODULE
 
+    @staticmethod
+    def _schema_parameter(schema: str | None) -> tuple[tuple[str, object], ...]:
+        """The ``schema`` parameter pair when a schema target was named."""
+        return (("schema", schema),) if schema is not None else ()
+
     @classmethod
-    def table_steps(cls) -> tuple[TaskQueueSchemaStep, ...]:
+    def table_steps(cls, *, schema: str | None = None) -> tuple[TaskQueueSchemaStep, ...]:
         """One step per table, named after the query that creates it."""
+        parameters = cls._schema_parameter(schema)
         return tuple(
-            TaskQueueSchemaStep(f"{SCHEMA_MODULE}.{TaskQueueDDL.CREATE[table].__name__}")
+            TaskQueueSchemaStep(
+                f"{SCHEMA_MODULE}.{TaskQueueDDL.CREATE[table].__name__}",
+                parameters,
+            )
             for table in TaskQueueTables.table_names()
         )
 
     @classmethod
-    def index_steps(cls) -> tuple[TaskQueueSchemaStep, ...]:
+    def index_steps(cls, *, schema: str | None = None) -> tuple[TaskQueueSchemaStep, ...]:
         """One step per declared index, as the shared ``create_task_queue_index`` query."""
         unique = {(table, name) for table, name, _ in TaskQueueTables.UNIQUE_INDEXES}
         steps: list[TaskQueueSchemaStep] = []
@@ -151,41 +185,61 @@ class TaskQueueDeployment:
             )
             if (table, name) in unique:
                 parameters = parameters + (("unique", True),)
+            parameters = parameters + cls._schema_parameter(schema)
             steps.append(
                 TaskQueueSchemaStep(f"{SCHEMA_MODULE}.create_task_queue_index", parameters)
             )
         return tuple(steps)
 
     @classmethod
-    def steps(cls) -> tuple[TaskQueueSchemaStep, ...]:
+    def steps(cls, *, schema: str | None = None) -> tuple[TaskQueueSchemaStep, ...]:
         """Tables then indexes: the whole provisioning run."""
-        return cls.table_steps() + cls.index_steps()
+        return cls.table_steps(schema=schema) + cls.index_steps(schema=schema)
 
     @classmethod
-    def steps_for(cls, migration: TaskQueueMigration) -> tuple[TaskQueueSchemaStep, ...]:
+    def steps_for(
+        cls,
+        migration: TaskQueueMigration,
+        *,
+        schema: str | None = None,
+        created_tables: frozenset[str] = frozenset(),
+    ) -> tuple[TaskQueueSchemaStep, ...]:
         """The steps one migration run applies, in dependency order.
 
         Tables it creates, columns it adds, then the indexes (which are
         idempotent on every run). A migration that only adds a column therefore
         renders just that ``ALTER`` plus the index checks.
+
+        ``created_tables`` names tables a current ``CREATE`` already created in
+        this deployment pass. Their columns are the current declarations, which
+        already include every column an ``add_columns`` entry names, so those
+        ``ALTER`` steps are skipped: a fresh database never adds a column its
+        create already has, while an upgrade from an older history still does.
         """
         steps: list[TaskQueueSchemaStep] = []
         for table in migration.tables:
             query = TaskQueueDDL.CREATE[table]
-            steps.append(TaskQueueSchemaStep(f"{SCHEMA_MODULE}.{query.__name__}"))
+            steps.append(
+                TaskQueueSchemaStep(
+                    f"{SCHEMA_MODULE}.{query.__name__}",
+                    cls._schema_parameter(schema),
+                )
+            )
         for table, column in migration.add_columns:
+            if table in created_tables:
+                continue
             steps.append(
                 TaskQueueSchemaStep(
                     f"{SCHEMA_MODULE}.add_task_queue_column",
-                    (("table", table), ("column", column)),
+                    (("table", table), ("column", column)) + cls._schema_parameter(schema),
                 )
             )
-        return tuple(steps) + cls.index_steps()
+        return tuple(steps) + cls.index_steps(schema=schema)
 
     @classmethod
-    def commands(cls, backend_module: str) -> tuple[str, ...]:
+    def commands(cls, backend_module: str, *, schema: str | None = None) -> tuple[str, ...]:
         """The CLI lines for one backend's named-expression command."""
-        return tuple(step.command(backend_module) for step in cls.steps())
+        return tuple(step.command(backend_module) for step in cls.steps(schema=schema))
 
     @classmethod
     def tables(cls) -> tuple[str, ...]:
@@ -208,7 +262,21 @@ class MigrationRows:
 
 
 class TaskQueueHistory:
-    """The applied-migration rows, read and written through the record model."""
+    """The applied-migration rows, read and written through the record model.
+
+    ``schema`` places the history record's queries in an application schema.
+    When omitted the active :class:`TaskQueueSchemaScope` (for example the
+    storage module's connection scope) supplies the target, and with neither
+    ActiveRecord resolves through the connection's ``default_schema``.
+    """
+
+    def __init__(self, *, schema: str | None = None) -> None:
+        self._schema = schema
+
+    @property
+    def schema(self) -> str | None:
+        """The schema this history was declared for, if any."""
+        return self._schema
 
     def applied_versions(self) -> set[int]:
         """Versions already recorded in this database's history table.
@@ -217,11 +285,12 @@ class TaskQueueHistory:
         answers "nothing applied" rather than failing, which is exactly what
         the migrator needs to plan its first run.
         """
-        try:
-            rows: Any = TaskQueueMigrationRecord.query().all()
-        except QueryError:
-            return set()
-        return {int(row.version) for row in rows}
+        with TaskQueueSchemaScope.using(self._schema):
+            try:
+                rows: Any = TaskQueueMigrationRecord.query().all()
+            except QueryError:
+                return set()
+            return {int(row.version) for row in rows}
 
     def pending(self) -> tuple[TaskQueueMigration, ...]:
         """Steps this database has not recorded yet."""
@@ -229,12 +298,21 @@ class TaskQueueHistory:
 
     def record(self, migration: TaskQueueMigration, *, at: datetime | None = None) -> None:
         """Append one applied step to the history."""
-        record: Any = TaskQueueMigrationRecord(**MigrationRows.fields(migration, at=at))
-        record.save()
+        with TaskQueueSchemaScope.using(self._schema):
+            record: Any = TaskQueueMigrationRecord(**MigrationRows.fields(migration, at=at))
+            record.save()
 
 
 class AsyncTaskQueueHistory:
     """The applied-migration rows, asynchronously; same methods as the sync twin."""
+
+    def __init__(self, *, schema: str | None = None) -> None:
+        self._schema = schema
+
+    @property
+    def schema(self) -> str | None:
+        """The schema this history was declared for, if any."""
+        return self._schema
 
     async def applied_versions(self) -> set[int]:
         """Versions already recorded in this database's history table.
@@ -242,11 +320,12 @@ class AsyncTaskQueueHistory:
         A database that has never migrated has no history table; reading it
         answers "nothing applied" rather than failing.
         """
-        try:
-            rows: Any = await AsyncTaskQueueMigrationRecord.query().all()
-        except QueryError:
-            return set()
-        return {int(row.version) for row in rows}
+        with TaskQueueSchemaScope.using(self._schema):
+            try:
+                rows: Any = await AsyncTaskQueueMigrationRecord.query().all()
+            except QueryError:
+                return set()
+            return {int(row.version) for row in rows}
 
     async def pending(self) -> tuple[TaskQueueMigration, ...]:
         """Steps this database has not recorded yet."""
@@ -254,8 +333,9 @@ class AsyncTaskQueueHistory:
 
     async def record(self, migration: TaskQueueMigration, *, at: datetime | None = None) -> None:
         """Append one applied step to the history."""
-        record: Any = AsyncTaskQueueMigrationRecord(**MigrationRows.fields(migration, at=at))
-        await record.save()
+        with TaskQueueSchemaScope.using(self._schema):
+            record: Any = AsyncTaskQueueMigrationRecord(**MigrationRows.fields(migration, at=at))
+            await record.save()
 
 
 class TaskQueueMigrator:
@@ -265,36 +345,70 @@ class TaskQueueMigrator:
     :class:`TaskQueueSchemaStep` and applies it -- the backend CLI in a
     deployment, the named-expression resolver in a test. This object decides
     order and bookkeeping only; it never renders or executes a statement.
+
+    ``schema`` is passed to every deployment step and bound to the record twins
+    while the history is read or written; when omitted, the history's own
+    schema declaration is used.
     """
 
     def __init__(
         self,
         history: TaskQueueHistory,
         run_step: Callable[[TaskQueueSchemaStep], None],
+        *,
+        schema: str | None = None,
     ) -> None:
         self._history = history
         self._run_step = run_step
+        self._schema = schema if schema is not None else history.schema
 
     @property
     def history(self) -> TaskQueueHistory:
         return self._history
 
+    @property
+    def schema(self) -> str | None:
+        """The schema every step and history row of this run targets."""
+        return self._schema
+
     def pending(self) -> tuple[TaskQueueMigration, ...]:
         """Steps this database has not recorded yet."""
-        return self._history.pending()
+        with TaskQueueSchemaScope.using(self._schema):
+            return self._history.pending()
 
-    def apply(self, migration: TaskQueueMigration) -> None:
-        """Apply one migration's steps, in order."""
-        for step in TaskQueueDeployment.steps_for(migration):
-            self._run_step(step)
+    def apply(
+        self,
+        migration: TaskQueueMigration,
+        *,
+        created_tables: frozenset[str] = frozenset(),
+    ) -> None:
+        """Apply one migration's steps, in order.
+
+        ``created_tables`` names tables the current run already created; their
+        columns already include anything ``add_columns`` would add.
+        """
+        with TaskQueueSchemaScope.using(self._schema):
+            for step in TaskQueueDeployment.steps_for(
+                migration, schema=self._schema, created_tables=created_tables
+            ):
+                self._run_step(step)
 
     def migrate(self) -> tuple[int, ...]:
-        """Apply every pending migration in order; return the versions applied."""
+        """Apply every pending migration in order; return the versions applied.
+
+        A table created during this run comes from the current ``CREATE``
+        declaration, so later ``add_columns`` steps for it are skipped: a fresh
+        database never tries to add a column its create already has, while a
+        database upgrading from an older history still receives the ``ALTER``.
+        """
         applied_now: list[int] = []
-        for migration in self.pending():
-            self.apply(migration)
-            self._history.record(migration)
-            applied_now.append(migration.version)
+        created: set[str] = set()
+        with TaskQueueSchemaScope.using(self._schema):
+            for migration in self.pending():
+                self.apply(migration, created_tables=frozenset(created))
+                created.update(migration.tables)
+                self._history.record(migration)
+                applied_now.append(migration.version)
         return tuple(applied_now)
 
 
@@ -305,30 +419,50 @@ class AsyncTaskQueueMigrator:
         self,
         history: AsyncTaskQueueHistory,
         run_step: Callable[[TaskQueueSchemaStep], Awaitable[None]],
+        *,
+        schema: str | None = None,
     ) -> None:
         self._history = history
         self._run_step = run_step
+        self._schema = schema if schema is not None else history.schema
 
     @property
     def history(self) -> AsyncTaskQueueHistory:
         return self._history
 
+    @property
+    def schema(self) -> str | None:
+        """The schema every step and history row of this run targets."""
+        return self._schema
+
     async def pending(self) -> tuple[TaskQueueMigration, ...]:
         """Steps this database has not recorded yet."""
-        return await self._history.pending()
+        with TaskQueueSchemaScope.using(self._schema):
+            return await self._history.pending()
 
-    async def apply(self, migration: TaskQueueMigration) -> None:
+    async def apply(
+        self,
+        migration: TaskQueueMigration,
+        *,
+        created_tables: frozenset[str] = frozenset(),
+    ) -> None:
         """Apply one migration's steps, in order."""
-        for step in TaskQueueDeployment.steps_for(migration):
-            await self._run_step(step)
+        with TaskQueueSchemaScope.using(self._schema):
+            for step in TaskQueueDeployment.steps_for(
+                migration, schema=self._schema, created_tables=created_tables
+            ):
+                await self._run_step(step)
 
     async def migrate(self) -> tuple[int, ...]:
         """Apply every pending migration in order; return the versions applied."""
         applied_now: list[int] = []
-        for migration in await self.pending():
-            await self.apply(migration)
-            await self._history.record(migration)
-            applied_now.append(migration.version)
+        created: set[str] = set()
+        with TaskQueueSchemaScope.using(self._schema):
+            for migration in await self.pending():
+                await self.apply(migration, created_tables=frozenset(created))
+                created.update(migration.tables)
+                await self._history.record(migration)
+                applied_now.append(migration.version)
         return tuple(applied_now)
 
 

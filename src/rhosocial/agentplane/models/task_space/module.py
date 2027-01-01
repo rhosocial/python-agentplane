@@ -15,6 +15,14 @@ one row. The schema itself is a deployment step, described by
 :class:`~rhosocial.agentplane.task_space_storage.migrations.TaskQueueDeployment`
 and applied by the backend's named-expression CLI.
 
+**Schema target.** ``schema=`` names the schema the queue tables live in (for
+example an application's ``nlq``). Every connection scope binds it to the queue
+record twins through :class:`~.placement.TaskQueueSchemaScope`, so queries,
+probes and manager writes qualify the tables with that schema; on a dialect with
+no schema namespace (SQLite) the target is ignored and names stay unqualified.
+Omitting it leaves the target unset and ActiveRecord resolves through the
+connection's ``default_schema``.
+
 The synchronous and asynchronous modules are twins with identical method names;
 each wraps its own track's source and neither imports the other.
 """
@@ -23,13 +31,19 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Callable
-from contextlib import AbstractAsyncContextManager, AbstractContextManager
+from contextlib import (
+    AbstractAsyncContextManager,
+    AbstractContextManager,
+    asynccontextmanager,
+    contextmanager,
+)
 from typing import Any
 
 from rhosocial.activerecord.backend.errors import QueryError
 from rhosocial.activerecord.connection.pool import AsyncBackendPool, BackendPool, PoolConfig
 
 from .impl.postgres.schema import TaskQueueTables
+from .placement import TaskQueueSchemaScope
 from .records import AsyncTaskRunQueueRecord, TaskRunQueueRecord
 
 #: How long a caller waits for a pooled connection before failing.
@@ -44,9 +58,10 @@ class TaskQueueStorageModule:
     handle, the container manages its lifetime.
     """
 
-    def __init__(self, source: Any, *, owned: bool = False) -> None:
+    def __init__(self, source: Any, *, owned: bool = False, schema: str | None = None) -> None:
         self._source = source
         self._owned = owned
+        self._schema = schema
 
     @classmethod
     def create(
@@ -55,29 +70,37 @@ class TaskQueueStorageModule:
         *,
         min_size: int = 1,
         max_size: int = 4,
+        schema: str | None = None,
     ) -> TaskQueueStorageModule:
         """A module over a pool this process builds.
 
         Convenience for tests and single-process hosts. A deployment owns its
         pool (the container decides size, lifetime and credentials) and injects
-        it into the module instead.
+        it into the module instead. ``schema`` places the queue tables in an
+        application schema; omit it for the connection default.
         """
         source = BackendPool.create(
             PoolConfig(min_size=min_size, max_size=max_size, backend_factory=backend_factory)
         )
-        return cls(source, owned=True)
+        return cls(source, owned=True, schema=schema)
 
     @property
     def source(self) -> Any:
         """The injected connection source (read-only use)."""
         return self._source
 
-    def connection(
-        self, timeout: float = DEFAULT_ACQUIRE_TIMEOUT_SECONDS
-    ) -> AbstractContextManager[Any]:
-        """One pooled scope; record classes read the backend it publishes."""
-        scope: AbstractContextManager[Any] = self._source.connection(timeout)
-        return scope
+    @property
+    def schema(self) -> str | None:
+        """The schema target bound to each connection scope, if any."""
+        return self._schema
+
+    @contextmanager
+    def connection(self, timeout: float = DEFAULT_ACQUIRE_TIMEOUT_SECONDS) -> Any:
+        """One pooled scope; record classes read the backend and schema it binds."""
+        with TaskQueueSchemaScope.using(self._schema):
+            scope: AbstractContextManager[Any] = self._source.connection(timeout)
+            with scope as backend:
+                yield backend
 
     def ping(self, timeout_seconds: float = 2.0) -> bool:
         """Answer readiness with one ActiveRecord round trip."""
@@ -126,9 +149,10 @@ class AsyncTaskQueueStorageModule:
     built itself; a container-owned pool stays open.
     """
 
-    def __init__(self, source: Any, *, owned: bool = False) -> None:
+    def __init__(self, source: Any, *, owned: bool = False, schema: str | None = None) -> None:
         self._source = source
         self._owned = owned
+        self._schema = schema
 
     @classmethod
     async def create(
@@ -137,28 +161,36 @@ class AsyncTaskQueueStorageModule:
         *,
         min_size: int = 1,
         max_size: int = 4,
+        schema: str | None = None,
     ) -> AsyncTaskQueueStorageModule:
         """A module over a pool this process builds.
 
         Convenience for tests and single-process hosts; a deployment injects
-        the pool its container owns.
+        the pool its container owns. ``schema`` places the queue tables in an
+        application schema; omit it for the connection default.
         """
         source = await AsyncBackendPool.create(
             PoolConfig(min_size=min_size, max_size=max_size, backend_factory=backend_factory)
         )
-        return cls(source, owned=True)
+        return cls(source, owned=True, schema=schema)
 
     @property
     def source(self) -> Any:
         """The injected connection source (read-only use)."""
         return self._source
 
-    def connection(
-        self, timeout: float = DEFAULT_ACQUIRE_TIMEOUT_SECONDS
-    ) -> AbstractAsyncContextManager[Any]:
-        """One pooled scope; record classes read the backend it publishes."""
-        scope: AbstractAsyncContextManager[Any] = self._source.connection(timeout)
-        return scope
+    @property
+    def schema(self) -> str | None:
+        """The schema target bound to each connection scope, if any."""
+        return self._schema
+
+    @asynccontextmanager
+    async def connection(self, timeout: float = DEFAULT_ACQUIRE_TIMEOUT_SECONDS) -> Any:
+        """One pooled scope; record classes read the backend and schema it binds."""
+        with TaskQueueSchemaScope.using(self._schema):
+            scope: AbstractAsyncContextManager[Any] = self._source.connection(timeout)
+            async with scope as backend:
+                yield backend
 
     async def ping(self, timeout_seconds: float = 2.0) -> bool:
         """Answer readiness with one bounded ActiveRecord round trip."""

@@ -11,6 +11,13 @@ drift apart in what they persist. Neither twin imports the other.
 
 Stored timestamps follow this family's convention: naive UTC in the column,
 aware UTC at the edge. :class:`QueueTimes` is the only place that converts.
+
+The twins carry the deployment's schema target: ``schema_name()`` reads the
+active :class:`~.placement.TaskQueueSchemaScope` and resolves it through
+:class:`~.placement.TaskQueueSchemaPlacement`, so queries qualify the queue
+tables in an application schema. With no scope bound it returns ``None`` and
+ActiveRecord resolves through the connection's ``default_schema``; on a dialect
+without a schema namespace (SQLite) it answers ``None`` as well.
 """
 
 from __future__ import annotations
@@ -26,6 +33,8 @@ from rhosocial.activerecord.base import (
     UseSqlType,
 )
 from rhosocial.activerecord.model import ActiveRecord, AsyncActiveRecord
+
+from .placement import TaskQueueSchemaPlacement, TaskQueueSchemaScope
 
 #: ``run_id`` is a UUID in text form; every backend stores it as VARCHAR(36).
 RUN_ID_LENGTH = 36
@@ -92,7 +101,23 @@ class _MigrationFields:
     applied_at: Annotated[datetime | None, UseSqlType(DateTimeType())] = None
 
 
-class TaskRunQueueRecord(_QueueEntryFields, ActiveRecord):
+class _QueueSchemaFields:
+    """The schema target every queue record twin carries.
+
+    Precedes the model base in each class's bases so this ``schema_name()`` is
+    the one ActiveRecord resolves. The target comes from the active
+    :class:`~.placement.TaskQueueSchemaScope`; with no scope (or on a dialect
+    with no schema namespace) it answers ``None`` and ActiveRecord falls back
+    to the connection's ``default_schema`` resolution.
+    """
+
+    @classmethod
+    def schema_name(cls) -> str | None:
+        """The schema this record's table lives in, as its backend spells it."""
+        return TaskQueueSchemaPlacement.declared(cls, TaskQueueSchemaScope.current())
+
+
+class TaskRunQueueRecord(_QueueSchemaFields, _QueueEntryFields, ActiveRecord):
     """One queue entry, synchronous twin."""
 
     __table_name__ = "task_run_queue"
@@ -109,7 +134,7 @@ class TaskRunQueueRecord(_QueueEntryFields, ActiveRecord):
         return cls.__table_name__
 
 
-class TaskQueueMigrationRecord(_MigrationFields, ActiveRecord):
+class TaskQueueMigrationRecord(_QueueSchemaFields, _MigrationFields, ActiveRecord):
     """One applied migration, synchronous twin."""
 
     __table_name__ = "task_queue_migrations"
@@ -122,7 +147,7 @@ class TaskQueueMigrationRecord(_MigrationFields, ActiveRecord):
         return cls.__table_name__
 
 
-class AsyncTaskRunQueueRecord(_QueueEntryFields, AsyncActiveRecord):
+class AsyncTaskRunQueueRecord(_QueueSchemaFields, _QueueEntryFields, AsyncActiveRecord):
     """One queue entry, asynchronous twin."""
 
     __table_name__ = "task_run_queue"
@@ -139,7 +164,7 @@ class AsyncTaskRunQueueRecord(_QueueEntryFields, AsyncActiveRecord):
         return cls.__table_name__
 
 
-class AsyncTaskQueueMigrationRecord(_MigrationFields, AsyncActiveRecord):
+class AsyncTaskQueueMigrationRecord(_QueueSchemaFields, _MigrationFields, AsyncActiveRecord):
     """One applied migration, asynchronous twin."""
 
     __table_name__ = "task_queue_migrations"

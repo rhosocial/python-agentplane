@@ -386,7 +386,7 @@ async def test_the_async_storage_and_manager_match_the_sync_ones(
 
     history = AsyncTaskQueueHistory()
     async with async_queue_storage.connection():
-        assert await history.applied_versions() == {1}
+        assert await history.applied_versions() == {1, 2}
         assert await history.pending() == ()
 
 
