@@ -12,7 +12,7 @@ from __future__ import annotations
 import inspect
 from collections.abc import Iterator
 from contextlib import contextmanager
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Any
 from uuid import uuid4
 
@@ -32,6 +32,7 @@ from rhosocial.agentplane.models.task_space import (
     AsyncTaskRunQueueRecord,
     DatabaseTaskManager,
     QueueRows,
+    QueueTimes,
     TaskQueueDDL,
     TaskQueueDeployment,
     TaskQueueHistory,
@@ -477,6 +478,25 @@ def test_a_v1_sqlite_database_upgrades_by_adding_the_annotations_column() -> Non
         assert "annotations" in columns
     finally:
         TaskQueueMigrationRecord.__backend__ = None
+
+
+def test_stored_queue_instants_are_millisecond_precision() -> None:
+    """A claim's claimed_at and updated_at are the same stored instant.
+
+    The queue tables keep created_at/updated_at/available_at in milliseconds;
+    a caller's clock carries microseconds. Storing both at the tables' precision
+    keeps a lease from reading back a few microseconds after the update that
+    granted it (refused by TaskQueueEntry on PostgreSQL).
+    """
+    moment = datetime(2027, 1, 1, 8, 53, 56, 650_999, tzinfo=timezone.utc)
+    stored = QueueTimes.stored(moment)
+    assert stored == datetime(2027, 1, 1, 8, 53, 56, 650_000)
+    assert stored.tzinfo is None
+    assert stored.microsecond % 1_000 == 0
+    shifted = moment.astimezone(timezone.utc)
+    assert QueueTimes.stored(shifted) == stored
+    lease_end = QueueTimes.stored(moment + timedelta(seconds=10))
+    assert lease_end == datetime(2027, 1, 1, 8, 54, 6, 650_000)
 
 
 def test_the_manager_tracks_are_paired() -> None:

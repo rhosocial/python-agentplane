@@ -47,12 +47,26 @@ ERROR_LENGTH = 1000
 
 
 class QueueTimes:
-    """The one place stored timestamps become aware and aware ones become stored."""
+    """The one place stored timestamps become aware and aware ones become stored.
 
-    @staticmethod
-    def stored(moment: datetime) -> datetime:
-        """Aware UTC in, naive UTC out (the column convention)."""
-        return moment.astimezone(timezone.utc).replace(tzinfo=None)
+    Every stored instant is truncated to milliseconds: the queue tables
+    declare ``created_at`` / ``updated_at`` / ``available_at`` with millisecond
+    precision, and a claim writes the same instant into ``claimed_at`` and
+    ``updated_at`` in one row. A database that keeps more precision in one
+    column than the other would otherwise read back a lease claimed a few
+    microseconds after the update that granted it, which the entry model
+    refuses.
+    """
+
+    #: The precision the queue tables keep, in fractional-second digits.
+    STAMP_PRECISION = 3
+
+    @classmethod
+    def stored(cls, moment: datetime) -> datetime:
+        """Aware UTC in, naive UTC out at the queue tables' millisecond precision."""
+        utc = moment.astimezone(timezone.utc)
+        step = 10 ** (6 - cls.STAMP_PRECISION)
+        return utc.replace(tzinfo=None, microsecond=(utc.microsecond // step) * step)
 
     @staticmethod
     def parsed(moment: datetime | None) -> datetime | None:
